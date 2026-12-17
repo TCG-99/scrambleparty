@@ -179,5 +179,11 @@
  "update.reload": "Reload",
  "update.later": "New version available - reload after this game",
  "update.title": "New version available",
- "update.sub": "Reload to get the latest fixes and features."
+ "update.sub": "Reload to get the latest fixes and features.",
+ "fs.enter": "Full screen",
+ "fs.exit": "Exit full screen",
+ "fs.iosHint": "On iPhone: Share > Add to Home Screen, then open it from there for full screen.",
+ "name.pad": "Gamepad {n}",
+ "lobby.padHint": "Gamepad? Press any button on it to join.",
+ "lobby.padHelp": "Stick/D-pad: move  -  X: jump, pick, place  -  Square: rotate  -  Triangle (hold): give up  -  Options: start"
 }

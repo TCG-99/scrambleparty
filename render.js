@@ -561,6 +561,31 @@
     go(); return c;
   }
 
+  // tiny "what are they playing on" icons: phone, keyboard, gamepad (centred on cx,cy, about `s` px wide)
+  function deviceIcon(ctx, kind, cx, cy, s, col) {
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(s / 20, s / 20);
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    if (kind === 'kbd') {
+      rr(ctx, -9, -5.5, 18, 11, 2.2); ctx.stroke();
+      for (var i = 0; i < 4; i++) { ctx.fillRect(-6.5 + i * 3.6, -3.2, 2, 2); ctx.fillRect(-5 + i * 3.6, 0.4, 2, 2); }
+      ctx.fillRect(-4.5, 3.1, 9, 1.6);
+    } else if (kind === 'pad') {
+      ctx.beginPath(); ctx.moveTo(-5, -4.5); ctx.lineTo(5, -4.5);
+      ctx.bezierCurveTo(9, -4.5, 11, 4, 8, 6); ctx.bezierCurveTo(6, 7, 4.8, 3, 3, 3);
+      ctx.lineTo(-3, 3); ctx.bezierCurveTo(-4.8, 3, -6, 7, -8, 6); ctx.bezierCurveTo(-11, 4, -9, -4.5, -5, -4.5); ctx.closePath(); ctx.stroke();
+      ctx.fillRect(-6.4, -2.2, 3.6, 1.2); ctx.fillRect(-5.2, -3.4, 1.2, 3.6);            // d-pad
+      ctx.beginPath(); ctx.arc(4.2, -2.4, 0.9, 0, 7); ctx.arc(6.2, -0.6, 0.9, 0, 7); ctx.fill();
+    } else {
+      rr(ctx, -4.6, -8.5, 9.2, 17, 2.2); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 6, 0.9, 0, 7); ctx.fill();
+    }
+    ctx.restore();
+  }
+  function drawPencil(ctx, cx, cy, s, col) {
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(-Math.PI / 4); ctx.scale(s / 20, s / 20);
+    ctx.fillStyle = col; ctx.fillRect(-2.2, -9, 4.4, 13); ctx.beginPath(); ctx.moveTo(-2.2, 4.5); ctx.lineTo(2.2, 4.5); ctx.lineTo(0, 9); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
   function drawPlayer(ctx, p, color, name, o) {
     o = o || {};
     ctx.save();
@@ -641,7 +666,7 @@
   }
 
   window.UCH.R = {
-    rr: rr, drawPiece: drawPiece, drawPieceFit: drawPieceFit, drawBase: drawBase, drawPlayer: drawPlayer, skinFor: skinFor, skinColor: skinColor, drawFace: drawFace, faceCanvas: faceCanvas, preloadSkins: preloadSkins,
+    rr: rr, drawPiece: drawPiece, drawPieceFit: drawPieceFit, drawBase: drawBase, drawPlayer: drawPlayer, deviceIcon: deviceIcon, drawPencil: drawPencil, skinFor: skinFor, skinColor: skinColor, drawFace: drawFace, faceCanvas: faceCanvas, preloadSkins: preloadSkins,
     drawArrow: drawArrow, pieceIcon: pieceIcon, drawLinks: drawLinks, linkBlob: linkBlob, drawFlames: drawFlames, drawGiveUp: drawGiveUp
   };
 })();

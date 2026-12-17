@@ -11,7 +11,7 @@
   'use strict';
 
   var TILE = 32, COLS = 40, ROWS = 22, W = COLS * TILE, H = ROWS * TILE;
-  var G = 2200, RUN = 240, JUMP = 670, MAXFALL = 900, PW = 20, PH = 28, CONV = 110;
+  var G = 2200, FALL_G = 1650, RUN = 240, JUMP = 670, MAXFALL = 620, PW = 20, PH = 28, CONV = 110;
   var SLIME_RUN = 0.45, SLIME_JUMP = 0.62, SLIME_PAD = 4, CLIMB = 90;
   // Momentum tuning (px/s^2). "turn" = pushing against your current motion, "drag" = no input.
   var GROUND_ACC = 1500, GROUND_TURN = 3300, GROUND_DRAG = 1700;     // run-up ~0.16s, snappy reversal, short skid when you let go
@@ -832,7 +832,7 @@
     }
     if (p.jumping) { var cut = p.cutV || -230; if (!jump && p.vy < cut) p.vy = cut; if (p.vy > 0) p.jumping = false; }
 
-    if (p.noGravT <= 0) p.vy = Math.min(MAXFALL, p.vy + G * dt);
+    if (p.noGravT <= 0) p.vy = Math.min(MAXFALL, p.vy + (p.vy > 0 ? FALL_G : G) * dt);   // lighter on the way down: more time to react
     if (stickN && !left) {                                          // cling: no sliding, walk "into" the wall to climb
       var into = ax !== 0 && Math.abs(stickN.x) > 0.5 && ax * stickN.x < 0;
       p.vy = into ? -CLIMB : 0; p.jumping = false;
@@ -943,6 +943,7 @@
 
   var API = {
     TILE: TILE, COLS: COLS, ROWS: ROWS, W: W, H: H, PW: PW, PH: PH, PIECES: PIECES, FINISH: FINISH,
+    FALL_G: FALL_G, MAXFALL: MAXFALL, G: G,
     GROUND_ACC: GROUND_ACC, GROUND_TURN: GROUND_TURN, GROUND_DRAG: GROUND_DRAG, AIR_ACC: AIR_ACC, AIR_TURN: AIR_TURN, AIR_DRAG: AIR_DRAG,
     FIXED_SOLID: FIXED_SOLID, FIXED_RESERVED: FIXED_RESERVED, SLIME_PAD: SLIME_PAD,
     dims: dims, cycleRot: cycleRot, makeOcc: makeOcc, stamp: stamp, canPlace: canPlace, snap: snap,

@@ -2,7 +2,7 @@
 html, body { margin: 0; height: 100%; background: #0c1022; color: #fff; font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
 
 /* ---------- host ---------- */
-#stage { display: none; width: 100vw; height: 100vh; object-fit: contain; background: #0c1022; }
+#stage { display: none; position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; height: 100dvh; object-fit: contain; background: #0c1022; }
 body.host #stage { display: block; }
 #ctrl { display: none; }
 

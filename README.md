@@ -139,6 +139,7 @@ Coyote time 0.1s, jump buffer 0.12s, variable jump height (release early to cut 
 Momentum is acceleration-based. Tuning constants (px/s^2): `GROUND_ACC` (run-up, ~0.17s to top speed), `GROUND_TURN` (reversing),
 `GROUND_DRAG` (letting go: a short ~11px skid), `AIR_ACC` / `AIR_TURN` / `AIR_DRAG` (you mostly keep your speed in the air, so running
 jumps go further than standing ones) and `ICE_*`. Dash and cannon speed above the run speed bleeds off gently instead of snapping back.
+Falling is deliberately lighter than rising: `FALL_G` (1650, vs `G` 2200 going up) and a `MAXFALL` of 620 px/s, so the jump arc is unchanged but there is more time to react on the way down.
 Want it heavier? Lower the `GROUND_*` numbers; snappier? Raise them.
 
 ## Languages
@@ -149,8 +150,29 @@ Every device picks its own language: `?lang=es` / `?lang=en` in the URL (remembe
 
 Players are the astronauts from Kenney's *New Platformer Pack* (CC0, licence in `assets/characters/`): beige, green, pink, purple and yellow, with idle, walk, jump and wall-cling poses. The first five players get one each; from the sixth on, the same five are **recoloured by hue shift** (pixel-recoloured once and cached, so it works in every browser), so any number of players works. Each player's colour (name tags, bars, cursors) follows their character.
 
+Everyone gets a small icon next to their nickname showing what they play on (phone, keyboard or gamepad), in the lobby and in the in-game name chips. Keyboard and gamepad players have no phone to type on, so click or tap their row in the lobby (it has a pencil icon) to rename them; those names are remembered on the host device.
+
 Nicknames are typed when joining, remembered on the phone, and can be changed from the lobby screen of the controller. They are cleaned up (no control characters or `<>`, max 14 characters) and made unique ("Ana", "Ana 2"). On the host, clicking the keyboard test player's row in the lobby renames it.
 
 ## Update notice
 
 Open tabs poll `version.json` (never cached) every minute and whenever the tab becomes visible again, and compare it with the version they loaded (`version.js`). If it changed, the host lobby shows a banner with a **Reload** button, phones show a banner outside of runs, and the host shows a small "reload after this game" line mid-game (it never reloads by itself, so a game in progress is safe). **When you publish a new build, run `node tools/bump-version.js`** (or `node tools/bump-version.js 1.2.0`); it updates `version.json` and `version.js` together. Serve `version.json` without long cache headers.
+
+## Hosting from a phone (casting to a TV)
+
+The host screen is sized to the *visible* part of the browser (not `100vh`, which includes the address bar on phones), so nothing gets cut off in landscape. The lobby has a **Full screen** button (top right) that also tries to lock landscape. iPhone Safari has no full-screen API, so there the lobby shows a hint instead: *Share > Add to Home Screen*, then open the game from the home-screen icon (`manifest.webmanifest` and the `apple-mobile-web-app-*` tags make it open without browser bars). On Android, Chrome's menu *Add to Home screen / Install app* does the same.
+
+## Gamepads (PS4 DualShock, DualSense, Xbox...)
+
+Pair a controller with the device that runs the **host** (Bluetooth works on Android, iOS/iPadOS 14.5+, Windows, macOS, ChromeOS; on a phone this means you can host *and* play). The browser only reveals a pad after a button press: press any button in the lobby and it joins as "Gamepad 1" (several pads = several players; click the row to rename). Plugging out mid-game drops that player like a phone disconnect; plugging back in resumes.
+
+| | Control |
+|---|---|
+| Move / move the placement cursor | Left stick or D-pad |
+| Jump, pick, place, continue | X (Cross) |
+| Rotate | Square (or L1/R1) |
+| Give up | hold Triangle |
+| Pick a piece | D-pad/stick moves the highlight, X confirms |
+| Start the game | Options |
+
+It rumbles on death and at the goal where the browser allows it. It uses the browser's "standard" gamepad layout (`gamepad.js`); DS4 and DualSense report it in Chrome, Edge, Safari and Android. Firefox on some systems reports a raw layout, where the buttons can differ.

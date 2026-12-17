@@ -179,5 +179,11 @@
  "update.reload": "Recargar",
  "update.later": "Nueva versión disponible: recarga al terminar esta partida",
  "update.title": "Nueva versión disponible",
- "update.sub": "Recarga para obtener las últimas mejoras."
+ "update.sub": "Recarga para obtener las últimas mejoras.",
+ "fs.enter": "Pantalla completa",
+ "fs.exit": "Salir de pantalla completa",
+ "fs.iosHint": "En iPhone: Compartir > Añadir a pantalla de inicio, y ábrelo desde ahí para pantalla completa.",
+ "name.pad": "Mando {n}",
+ "lobby.padHint": "¿Mando? Pulsa cualquier botón para unirte.",
+ "lobby.padHelp": "Palanca/cruceta: mover  -  X: saltar, elegir, colocar  -  Cuadrado: girar  -  Triángulo (mantener): rendirse  -  Options: empezar"
 }

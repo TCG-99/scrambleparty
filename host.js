@@ -50,6 +50,15 @@
     while (taken(name)) { n++; var suf = ' ' + n; name = base.slice(0, 14 - suf.length).trim() + suf; }
     return name;
   }
+  // local players (keyboard / gamepad) have no phone to type on, so their nickname is edited on the host screen and remembered
+  function savedName(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function kindOf(p) { return p.kbd ? 'kbd' : p.pad ? 'pad' : 'phone'; }
+  function localKey(p) { return 'uch_nm_' + (p.kbd ? 'kbd' : 'pad' + (p.padIndex || 0)); }
+  function renameLocal(p) {
+    var v = prompt(T('lobby.renamePrompt'), p.name); if (v == null) return;
+    v = cleanName(v); if (!v) return;
+    p.name = uniqueName(v, p); try { localStorage.setItem(localKey(p), p.name); } catch (e) { /* ignore */ }
+  }
   function welcome(p) { send(p, { t: 'welcome', id: p.id, name: p.name, color: p.color, score: p.score, skin: p.skin }); }
 
   function addPlayer(key, name, conn, isKbd) {
@@ -180,7 +189,7 @@
     return pool.filter(function (x) { return !x.by; }).map(function (x) { return { oid: x.oid, type: x.type }; });
   }
   // a phone that stopped answering (asleep, wifi dropped) must not hold up the whole table
-  function present(p) { return p.kbd || (p.connected && Date.now() - p.lastSeen < 8000); }
+  function present(p) { return p.kbd || (p.pad && p.connected) || (p.connected && Date.now() - p.lastSeen < 8000); }
 
   function doPick(p, oid) {
     if (phase !== 'pick' || !p.active) return;
@@ -297,6 +306,8 @@
     setPhase('score', 9);
   }
 
+  function backToLobby() { players.forEach(function (p) { p.active = false; }); pieces = []; occ = U.makeOcc([]); layout = U.buildLayout(pieces); setPhase('lobby'); }
+
   function afterScore() {
     var top = Math.max.apply(null, players.map(function (p) { return p.score; }));
     if (top >= target) {
@@ -327,9 +338,9 @@
     ev.forEach(function (e) {
       var p = byId[e.id]; if (!p) return;
       if (e.type === 'death' && e.cause === 'giveup') {
-        burst(e.x, e.y, p.color, 14); send(p, { t: 'died' }); toast(T('toast.gaveUp', { name: p.name }), '#c9d3ff');
+        burst(e.x, e.y, p.color, 14); send(p, { t: 'died' }); rumble(p, 0.2, 0.3, 120); toast(T('toast.gaveUp', { name: p.name }), '#c9d3ff');
       } else if (e.type === 'death') {
-        burst(e.x, e.y, p.color, 28); shake = 7; send(p, { t: 'died' });
+        burst(e.x, e.y, p.color, 28); shake = 7; send(p, { t: 'died' }); rumble(p, 0.9, 0.5, 260);
         var o = byId[e.owner];
         if (o && o !== p) toast(T('toast.trap', { name: p.name, owner: o.name }), o.color);
       } else if (e.type === 'cannon') {
@@ -337,7 +348,7 @@
       } else if (e.type === 'dash') {
         burst(e.x, e.y, '#7fe3ff', 10);
       } else if (e.type === 'finish') {
-        burst(e.x, e.y, '#f2c94c', 30); send(p, { t: 'finished', order: e.order });
+        burst(e.x, e.y, '#f2c94c', 30); send(p, { t: 'finished', order: e.order }); rumble(p, 0.3, 0.8, 300);
         toast(T('toast.goal', { name: p.name }), p.color);
       }
     });
@@ -354,6 +365,52 @@
     k.giveHeld = !!keys.g; if (!k.giveHeld) k.giveT = 0;
   }
 
+  /* ---------------- gamepads (PS4 / DualSense / Xbox...) ---------------- */
+  var padSeen = {};
+  function padPlayers() { return players.filter(function (p) { return p.pad; }); }
+  function pickCols() { var n = pool.length; return Math.min(n, n > 10 ? 6 : 5); }
+  function padSelect(p, dx, dy) {                       // move the highlight over the cards that are still free
+    var free = function (i) { return pool[i] && !pool[i].by; }, cur = -1, i;
+    for (i = 0; i < pool.length; i++) if (pool[i].oid === p.selOid) cur = i;
+    if (cur < 0 || !free(cur)) { cur = -1; for (i = 0; i < pool.length; i++) if (free(i)) { cur = i; break; } }
+    if (cur < 0) return;
+    var step = dx || dy * pickCols(), j = cur + step;
+    while (step && j >= 0 && j < pool.length && !free(j)) j += step;
+    if (step && j >= 0 && j < pool.length) cur = j;
+    p.selOid = pool[cur].oid;
+  }
+  function applyGamepads(dt) {
+    if (!(U.pad && U.pad.supported)) return;
+    var seen = {};
+    U.pad.poll(dt).forEach(function (g) {
+      var key = 'pad' + g.index, p = byKey[key];
+      seen[key] = true;
+      if (!p) {
+        if (!g.any) return;                                              // joins on the first button press
+        p = addPlayer(key, savedName('uch_nm_pad' + g.index) || T('name.pad', { n: g.index + 1 }), null, false); p.pad = true; g.ok = false; g.start = false;
+      }
+      p.pad = true; p.padIndex = g.index; p.rumble = g.rumble; p.lastSeen = Date.now();
+      if (!p.connected) p.connected = true;
+      p.input = { ax: g.ax, jump: g.jump };
+      p.stick = { x: g.sx, y: g.sy };
+      p.giveHeld = g.give; if (!g.give) p.giveT = 0;
+      if (phase === 'lobby') { if (g.start && players.some(function (q) { return q.connected; })) startGame(); }
+      else if (phase === 'score') { if (g.ok || g.start) afterScore(); }
+      else if (phase === 'gameover') { if (g.ok || g.start) backToLobby(); }
+      else if (phase === 'pick' && p.active && !p.pickedOid) {
+        if (g.nav.x || g.nav.y) padSelect(p, g.nav.x, g.nav.y); else if (!pool.some(function (o) { return o.oid === p.selOid && !o.by; })) padSelect(p, 0, 0);
+        if (g.ok && p.selOid) doPick(p, p.selOid);
+      } else if (phase === 'place' && p.active) {
+        if (g.rot) doRotate(p);
+        if (g.ok) doPlace(p);
+      }
+    });
+    padPlayers().forEach(function (p) {                                   // unplugged / out of range
+      if (!seen['pad' + p.padIndex] && p.connected) { p.connected = false; onDisconnect(p); }
+    });
+  }
+  function rumble(p, strong, weak, ms) { if (p && p.pad && p.rumble) p.rumble(strong, weak, ms); }
+
   function update(dt) {
     clock += dt; shake = Math.max(0, shake - dt * 30);
     particles = particles.filter(function (p) {
@@ -363,6 +420,7 @@
     rings = rings.filter(function (g) { g.t += dt; g.r = g.max * Math.min(1, g.t / 0.35); return g.t < 0.6; });
     fading = fading.filter(function (f) { f.ttl -= dt; return f.ttl > 0; });
     applyKeyboard();
+    applyGamepads(dt);
 
     if (phase === 'pick') {
       phaseT -= dt;
@@ -427,12 +485,13 @@
   }
 
   function drawChips() {
-    var cw = 112, ch = 24, per = 3;
+    var cw = 140, ch = 24, per = 3;
     players.forEach(function (p, i) {
       var x = 8 + (i % per) * (cw + 6), y = 8 + Math.floor(i / per) * (ch + 5);
       ctx.fillStyle = p.connected ? 'rgba(10,14,30,.7)' : 'rgba(10,14,30,.35)'; R.rr(ctx, x, y, cw, ch, 8); ctx.fill();
       if (!R.drawFace(ctx, p.skin, x + 13, y + 13, 20)) { ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(x + 12, y + 12, 6, 0, 7); ctx.fill(); }
       txt(p.name, x + 28, y + 17, 13, '#fff', 'left');
+      R.deviceIcon(ctx, kindOf(p), x + 28 + ctx.measureText(p.name).width + 11, y + 12, 12, 'rgba(185,196,238,.8)');
       txt(String(p.score), x + cw - 8, y + 17, 14, '#f2c94c', 'right');
     });
   }
@@ -497,10 +556,19 @@
       ctx.fillStyle = p.connected ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.03)'; R.rr(ctx, x, y, 300, 32, 8); ctx.fill();
       if (!R.drawFace(ctx, p.skin, x + 19, y + 17, 38)) { ctx.fillStyle = p.color; R.rr(ctx, x + 8, y + 6, 14, 20, 4); ctx.fill(); }
       txt(p.name, x + 40, y + 22, 17, p.connected ? '#fff' : '#7b84a8', 'left');
-      if (p.kbd) buttons.push({ x: x, y: y, w: 300, h: 32, fn: function () { var v = prompt(T('lobby.renamePrompt'), p.name); if (v != null) { v = cleanName(v); if (v) p.name = uniqueName(v, p); } } });
+      var nw = ctx.measureText(p.name).width, dc = p.connected ? '#9fb0ea' : '#566';
+      R.deviceIcon(ctx, kindOf(p), x + 40 + nw + 16, y + 17, 18, dc);
+      if (p.kbd || p.pad) {                                              // local players: click/tap the row to change the nickname
+        R.drawPencil(ctx, x + 40 + nw + 42, y + 17, 15, 'rgba(159,176,234,.6)');
+        buttons.push({ x: x, y: y, w: 300, h: 32, fn: function () { renameLocal(p); } });
+      }
     });
     if (players.length > 16) txt(T('lobby.more', { n: players.length - 16 }), 890, 520, 16, '#9fb0ea');
     if (!players.length) txt(T('lobby.waiting'), 890, 330, 20, '#7b84a8');
+    if (U.pad && U.pad.supported) {
+      if (!padPlayers().length) txt(T('lobby.padHint'), 890, 540, 14, '#7b84a8');
+      else txt(T('lobby.padHelp'), 890, 540, 12, '#7b84a8');
+    }
 
     txt(T('lobby.target'), 700, 600, 18, '#c9d3ff');
     button(790, 578, 40, 36, '-', function () { target = Math.max(20, target - 10); }, '#39406a');
@@ -531,6 +599,12 @@
       var cat = PIECES[o.type].cat;
       txt(U.pieceName(o.type), x + cw / 2, y + chh - (showTip ? 24 : 10), 15, cat === 'hazard' ? '#ff9aa2' : cat === 'helper' ? '#8ef0b8' : cat === 'chaos' ? '#ffb86b' : '#b9c4ee');
       if (showTip) txt(tip, x + cw / 2, y + chh - 8, 11, '#9fb0ea');
+      players.forEach(function (q, qi) {                                  // gamepad highlight
+        if (!q.pad || !q.active || q.pickedOid || q.selOid !== o.oid || owner) return;
+        var ins = 3 + qi % 3 * 3;
+        ctx.strokeStyle = q.color; ctx.lineWidth = 4; R.rr(ctx, x + ins, y + ins, cw - ins * 2, chh - ins * 2, 10); ctx.stroke();
+        R.drawFace(ctx, q.skin, x + 16 + qi % 4 * 18, y + 16, 22);
+      });
       if (owner) {
         ctx.fillStyle = 'rgba(8,10,24,.7)'; R.rr(ctx, x, y, cw, chh, 12); ctx.fill();
         ctx.strokeStyle = owner.color; ctx.lineWidth = 4; R.rr(ctx, x, y, cw, chh, 12); ctx.stroke();
@@ -621,6 +695,7 @@
       if (phase === 'gameover') drawGameOver();
     }
 
+    if (phase === 'lobby') drawFsButton();
     drawUpdateNotice();
     // toasts
     toasts.forEach(function (t, i) {
@@ -720,7 +795,7 @@
     }
     var sorted = players.slice().sort(function (a, b) { return b.score - a.score; }).slice(0, 8);
     sorted.forEach(function (p, i) { txt((i + 1) + '. ' + p.name + '  ' + p.score, W / 2, 500 + i * 22, 16, '#9fb0ea'); });
-    button(W / 2 - 110, H - 80, 220, 52, T('over.back'), function () { players.forEach(function (p) { p.active = false; }); pieces = []; occ = U.makeOcc([]); layout = U.buildLayout(pieces); setPhase('lobby'); }, '#2fb36e');
+    button(W / 2 - 110, H - 80, 220, 52, T('over.back'), backToLobby, '#2fb36e');
   }
 
   /* ---------------- debug controller overlay (press C) ----------------
@@ -752,6 +827,39 @@
 
   /* ---------------- input & loop ---------------- */
   // canvas is letterboxed (object-fit: contain); convert a mouse event to game coordinates
+  // size the canvas to the *visible* window: on phones 100vh includes the address bar, which cut the bottom off
+  function fit() { var vv = window.visualViewport; canvas.style.width = Math.round(vv ? vv.width : window.innerWidth) + 'px'; canvas.style.height = Math.round(vv ? vv.height : window.innerHeight) + 'px'; }
+  fit(); window.addEventListener('resize', fit); window.addEventListener('orientationchange', function () { setTimeout(fit, 250); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+
+  // full screen (Android/desktop browsers; iPhone Safari can't, so it gets a hint about Add to Home Screen)
+  var docEl = document.documentElement;
+  var fsCan = !!(docEl.requestFullscreen || docEl.webkitRequestFullscreen);
+  function isFs() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function toggleFs() {
+    try {
+      if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+      var p = (docEl.requestFullscreen || docEl.webkitRequestFullscreen).call(docEl, { navigationUI: 'hide' });
+      var lock = function () { try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () { /* not allowed here */ }); } catch (e) { /* ignore */ } };
+      if (p && p.then) p.then(lock, function () { /* refused */ }); else lock();
+    } catch (e) { /* ignore */ }
+  }
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (ev) { document.addEventListener(ev, function () { setTimeout(fit, 100); }); });
+  function drawFsButton() {
+    var touch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+    if (!fsCan) { if (touch) txt(T('fs.iosHint'), W - 14, 24, 12, '#9fb0ea', 'right'); return; }
+    var on = isFs(), label = T(on ? 'fs.exit' : 'fs.enter'), w = 56 + label.length * 7.5, x = W - w - 14, y = 12;
+    button(x, y, w, 36, '', toggleFs, on ? '#39406a' : '#2d3668');
+    ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+    var ix = x + 22, iy = y + 18, a = 8, c = on ? 3 : 7;                      // corner brackets: pointing out = enter, pointing in = exit
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (d) {
+      var cx = ix + d[0] * c, cy = iy + d[1] * c, o = on ? -1 : 1;
+      ctx.beginPath(); ctx.moveTo(cx - d[0] * 5 * o, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy - d[1] * 5 * o); ctx.stroke();
+    });
+    ctx.restore();
+    txt(label, x + 40, y + 24, 14, '#fff', 'left');
+  }
+
   var mouse = { x: -1, y: -1 };
   function toGame(e) {
     var r = canvas.getBoundingClientRect();
@@ -795,7 +903,7 @@
     if (!keys[k]) {
       keys[k] = true;
       var kb = players.filter(function (p) { return p.kbd; })[0];
-      if (k === 't' && phase === 'lobby' && !kb) { addPlayer('kbd-local', T('name.kbd'), null, true); }
+      if (k === 't' && phase === 'lobby' && !kb) { addPlayer('kbd-local', savedName('uch_nm_kbd') || T('name.kbd'), null, true); }
       else if ((k === ' ' || k === 'Enter') && phase === 'lobby' && players.some(function (p) { return p.connected; })) startGame();
       else if ((k === ' ' || k === 'Enter') && phase === 'score') afterScore();
       else if (kb && phase === 'place') { if (k === 'r') doRotate(kb); if (k === 'Enter') doPlace(kb); }
