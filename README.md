@@ -1,1 +1,156 @@
-# scrambleparty
+# Scramble Party
+
+An Ultimate Chicken Horse-style party game. The desktop tab is the game screen (stream or cast it); every player's phone is a touchscreen controller, connected over wifi with PeerJS.
+
+## Run it
+
+1. On the desktop, in this folder, start any static server bound to your network:
+
+   ```
+   python3 -m http.server 8000 --bind 0.0.0.0
+   ```
+   (or `npx serve -l 8000`)
+
+2. Find the desktop's wifi IP (`ipconfig` on Windows, `ifconfig` / System Settings on Mac, `ip a` on Linux), e.g. `192.168.1.23`.
+
+3. Open `http://192.168.1.23:8000` **on the desktop** (not `localhost`) and stream/cast that tab.
+   - If you do open it as `localhost`, the lobby has a "Set wifi address" button so the QR code points at the right IP.
+
+4. Players scan the QR code on the lobby screen (same wifi), enter a name and tap **Join game**. Turn the phone sideways.
+
+5. Press **START** (or Space/Enter) on the host screen.
+
+PeerJS's free cloud server is used only to introduce the devices, so the desktop and phones need internet access (the in-tab debug controller below does not). The game traffic then goes directly between devices over your wifi. `lib/` contains vendored copies of PeerJS and the QR library, so no CDN is used.
+
+## How a round plays
+
+1. **Pick**: a shared pool of random pieces appears (players + 2). Tap one on your phone, first come first served. Unpicked players get a random leftover.
+2. **Place**: everyone places at once. Drag on the phone pad to move your cursor/ghost piece on the big screen, **ROTATE** to turn it, **PLACE** to drop it. Red means the spot is blocked. Spawn and goal areas are protected.
+3. **Run**: 3-2-1, then everybody races from START to the flag. Left/right pad on the left of the phone, JUMP on the right. Hold jump for a higher jump, and wall-slide/wall-jump on vertical surfaces. After the first finisher, a 10 second clock starts.
+4. **Score**:
+   - Finish: **+10**. Speed bonus: **+5 / +3 / +1** for 1st / 2nd / 3rd.
+   - Only finisher (with 2+ players): **+10** extra.
+   - Trap kill: **+2** to whoever placed the hazard (or the spinner / platform that crushed you) that killed someone else.
+   - **Everyone finishes: nobody scores** (the course was too easy).
+   - First to the target score wins (default 50, adjustable in the lobby). A tie at the top plays another round.
+
+Pieces stack up round after round, so the course keeps getting weirder.
+
+## Pieces
+
+- **Platforms:** Plank, Long Plank, Block, Jump-Through, Moving Platform, **Spinner** / **Big Spinner** (rotating bar),
+  **Pendulum** / **Big Pendulum** (a solid slab swinging from a rod; only the slab has collision, and they can't be rotated), **Piston** (punches out 3 tiles), **Ferris Wheel** (a plate circling a 6x5 area),
+  **Crumbling Plank** / **Crumbling Block**.
+- **Hazards:** Spikes, Spike Strip, Big Saw, Rail Saw, **Saw Block** (a normal 1x1 block with a saw orbiting it on a no-hitbox arm: stand on or beside the block and slip past the saw; it can be slimed, iced or spiked), Crossbow, **Flame Jet**, **Black Hole**, **Spike Coat** (+ Strip).
+- **Helpers:** Bounce Pad, Ice, Conveyor, **Slime** (blob / strip), **Ice Coat** (+ Strip), **Cannon**, **Dash Panel**.
+- **Chaos:** **Small Bomb**, **Bomb**, **Mega Bomb**. They show up in the pick pool about half the time (more at big tables).
+
+### New piece rules
+
+- **Coats (slime, ice, spikes)** are dropped ON existing pieces and never block anything. Only **slime glues**.
+  Ice makes the surface slippery. Spike coat kills on touch (credited to its owner) and is not allowed on the start/goal ground.
+- **Motors** are the mover, spinner, pendulum, piston and Ferris wheel. A glue group gets one motor; a second jams (lock icon),
+  and a motor glued to the ground is locked. Everything glued to a pendulum swings, to a piston is punched out, to a Ferris wheel
+  circles (without tilting). Slime can only be put on the part that moves (the arm, the piston head, the plate), not the housing or ring.
+- **Crumbling platforms** shake for 0.55s after you land on them, vanish for 3.5s, then come back once nobody is inside them.
+- **Flame Jet** is off at the start of the run, flickers as a warning, burns for 1.2s, 3s cycle. It is 3.5 tiles long and stops at walls.
+  Glued to a spinner it sweeps. Rotate it to aim.
+- **Cannon** (2x2, not solid): run into its middle and you are held for 0.55s, then fired along its current aim at speed. It aims in 8 directions like the Dash Panel.
+  Glued to a spinner it fires in every direction.
+- **Dash Panel** (1x1, not solid, so it floats in mid-air or sits against a wall): touching it shoves you along its arrow at 780 px/s
+  for 0.2s with gravity paused. Rotate through 8 directions (45 degree steps). Glued to a spinner, its aim rotates too.
+- **Black Hole** pulls you in (radius 5 tiles, stronger closer) and kills at its centre. You can walk away from the rim.
+  Placing preview shows the pull radius as a dashed ring.
+- **Bombs** go off the moment they are placed, during the building phase, and are used up. The dashed circle is the blast radius
+  (2 / 3.5 / 5.5 tiles). Every piece that has a cell inside it is destroyed for good, along with any coat left without a host.
+  A bomb only affects what is already on the board, so order matters: pieces placed after it are safe. It can be dropped anywhere
+  (even on top of things). The start and goal ground never break. The pool is still finite and first-pick-wins.
+
+## Slime
+
+Slime is a coating you drop **on top of an existing piece** (or on the start/goal ground). It has two jobs:
+
+1. **Sticky to players.** Touch it and you go gloopy: slow running and a low jump when standing on it. On a wall or ceiling you *cling* instead of sliding. Walk toward a slimed wall to climb it, and jump to leap off. Players covered in goo turn green.
+2. **Glues pieces together.** Any piece sitting right next to a slimed cell (up, down, left or right) is glued to the piece the slime is on. It doesn't matter who placed what first, and the glue shows as green blobs on the seams (a preview blob appears while you aim).
+
+**Strips are forgiving.** A Slime / Ice Coat / Spike Coat *Strip* only needs one cell on a piece. It lands as separate 1x1 coats on the cells that are valid and ignores the rest; the preview paints the ignored cells red.
+
+Glued pieces form one rigid group, so:
+
+- Slime a **moving platform**, glue spikes / a saw / another platform to it, and they all ride along.
+- Glue things to a **spinner** and they swing around with it. A **crossbow glued to a spinner fires at every angle**, because arrows leave along the crossbow's current aim. Bounce pads also launch along their current direction.
+- Rotating and moving bodies carry the player with them (stand on a spinner and you get swung around) and can **crush** you against walls. The owner of the moving piece gets the +2 trap credit.
+- A group can only have one motor. If two motors get glued together the first one wins and the other **jams** (a lock icon shows). Gluing a motor to the ground **locks** it in place.
+- You can't slime empty air, and slime doesn't take up space, so other pieces can still be placed next to it.
+
+Rotating a spinner picks its starting angle and spin direction (the Moving Platform's rotate picks which end it starts from). While building, everything is shown at its starting pose, because that is where slime gets placed.
+
+## Testing without phones
+
+These keys are deliberately not shown anywhere in the game UI. On the lobby screen press **T** to add a keyboard + mouse player (click its row to rename it); Space skips the score screen.
+
+- **Run:** arrows/WASD move, Space/Up/W jump.
+- **Pick:** click a piece (or press 1-9).
+- **Place:** move the mouse to move your piece, **left-click** to place, **right-click or scroll wheel** to rotate. Arrow keys, **R** and **Enter** work too.
+
+## Debug controller (no phone needed)
+
+Press **C** on the host screen (there is no button for it any more) to open the phone controller **inside the host tab**. It joins as "Debug1" automatically and talks to the game over an in-page channel instead of PeerJS, so it works with no wifi and no internet. It runs the exact same controller code and messages as a real phone.
+
+- Click inside the panel (or press C) to give it the keyboard. **Esc** hands the keys back to the host; **C** inside the panel hides it.
+- **Run:** arrows or A/D move, Space / Up / W jump.
+- **Place:** arrows or WASD move the piece, **R** rotates, Enter or Space places.
+- **Pick:** keys 1-9 take that piece.
+- Join a real phone as usual at the same time, or press T for the separate keyboard + mouse player.
+
+The same keyboard controls also work if you open the join link in a normal browser tab on a desktop.
+
+## Files
+
+- `index.html`: one page. With `?join=<id>` it becomes the phone controller, otherwise it is the host.
+- `sim.js`: physics, pieces, placement grid, scoring (also runs in Node).
+- `render.js`: drawing code (flat shapes for pieces, sprites for players).
+- `i18n.js` + `lang/en.json` + `lang/es.json`: translations (see Languages).
+- `assets/characters/`: player art (see Characters).
+- `host.js`: lobby, game flow, host screen, PeerJS host.
+- `controller.js` / `style.css`: phone UI.
+
+## Troubleshooting
+
+- **Phone says it can't reach the game**: both devices need internet (PeerJS signaling) and must be on the same wifi. Some guest/public wifi networks isolate clients ("AP isolation"), which blocks the direct connection.
+- **QR opens a page that never loads**: the host page was opened as `localhost`; open it via the wifi IP instead.
+- Reload the host tab to get a fresh game code; phones that reconnect with the same browser keep their name and score.
+
+## Giving up (softlocks)
+
+Stuck somewhere with no way out? Hold the small **HOLD GIVE UP** ring button (top centre of the phone's run screen, or hold **G** on a
+keyboard) for 1.5 seconds. A ring fills next to your character on the big screen; letting go early cancels it. The button lives in its own strip between the
+left/right pad and JUMP so it never overlaps them (in portrait it moves under both). When it completes your
+run ends (counts as not finishing, no trap points for anyone) and the round carries on for everyone else.
+
+Giving up also makes the **next round's pool kinder**: for each player who gave up (up to 2 for table size) the pool gets one extra piece
+and one extra plain "safe" platform (plank, long plank, block or jump-through); the chance of a bomb goes from 55% to about 75% / 95% / 100%
+(a second bomb at 3+ give-ups) and bigger bombs become likelier, so the mess can be cleared. The guaranteed platform/hazard/helper mix still holds.
+
+## Movement feel (all in `sim.js`, top of the file)
+
+Coyote time 0.1s, jump buffer 0.12s, variable jump height (release early to cut the jump), run speed 240 px/s, wall slide and wall jump. Holding toward the wall while jumping gives a small hop (`WALL_HUG_*` in sim.js), so repeated hops climb a wall.
+
+Momentum is acceleration-based. Tuning constants (px/s^2): `GROUND_ACC` (run-up, ~0.17s to top speed), `GROUND_TURN` (reversing),
+`GROUND_DRAG` (letting go: a short ~11px skid), `AIR_ACC` / `AIR_TURN` / `AIR_DRAG` (you mostly keep your speed in the air, so running
+jumps go further than standing ones) and `ICE_*`. Dash and cannon speed above the run speed bleeds off gently instead of snapping back.
+Want it heavier? Lower the `GROUND_*` numbers; snappier? Raise them.
+
+## Languages
+
+Every device picks its own language: `?lang=es` / `?lang=en` in the URL (remembered), else the browser language. Spanish browsers get Spanish, everything else gets English, so a phone and the host screen can differ. Text lives in `lang/en.json` and `lang/es.json` (`{name}`-style placeholders; piece names and tips are `piece.<id>.name` / `.tip`). Missing keys fall back to English. To add a language, drop in `lang/xx.json` and add `xx` to `LANGS` in `i18n.js`.
+
+## Characters and nicknames
+
+Players are the astronauts from Kenney's *New Platformer Pack* (CC0, licence in `assets/characters/`): beige, green, pink, purple and yellow, with idle, walk, jump and wall-cling poses. The first five players get one each; from the sixth on, the same five are **recoloured by hue shift** (pixel-recoloured once and cached, so it works in every browser), so any number of players works. Each player's colour (name tags, bars, cursors) follows their character.
+
+Nicknames are typed when joining, remembered on the phone, and can be changed from the lobby screen of the controller. They are cleaned up (no control characters or `<>`, max 14 characters) and made unique ("Ana", "Ana 2"). On the host, clicking the keyboard test player's row in the lobby renames it.
+
+## Update notice
+
+Open tabs poll `version.json` (never cached) every minute and whenever the tab becomes visible again, and compare it with the version they loaded (`version.js`). If it changed, the host lobby shows a banner with a **Reload** button, phones show a banner outside of runs, and the host shows a small "reload after this game" line mid-game (it never reloads by itself, so a game in progress is safe). **When you publish a new build, run `node tools/bump-version.js`** (or `node tools/bump-version.js 1.2.0`); it updates `version.json` and `version.js` together. Serve `version.json` without long cache headers.
