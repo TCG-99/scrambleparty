@@ -29,6 +29,14 @@
     plank3:   { name: 'Plank',           cat: 'platform', kind: 'solid',    w: 3, h: 1 },
     plank5:   { name: 'Long Plank',      cat: 'platform', kind: 'solid',    w: 5, h: 1 },
     block2:   { name: 'Block',           cat: 'platform', kind: 'solid',    w: 2, h: 2 },
+    // multi-cell platforms: `cells` lists the occupied squares inside the w x h box (rotation turns the cells, not just the box).
+    // They live in their own sub-pool (`group: 'shape'`): the pool offers ONE "shaped platform" slot that resolves to a random one of these.
+    bar4:     { name: 'Bar',             cat: 'platform', kind: 'solid',    w: 4, h: 1, group: 'shape', cells: [[0, 0], [1, 0], [2, 0], [3, 0]] },
+    tee:      { name: 'Tee Platform',    cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[0, 0], [1, 0], [2, 0], [1, 1]] },
+    zig:      { name: 'Zig Platform',    cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[1, 0], [2, 0], [0, 1], [1, 1]] },
+    zag:      { name: 'Zag Platform',    cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[0, 0], [1, 0], [1, 1], [2, 1]] },
+    hook:     { name: 'Hook Platform',   cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[0, 0], [0, 1], [1, 1], [2, 1]] },
+    hookr:    { name: 'Reverse Hook',    cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[2, 0], [0, 1], [1, 1], [2, 1]] },
     oneway:   { name: 'Jump-Through',    cat: 'platform', kind: 'oneway',   w: 3, h: 1 },
     mover:    { name: 'Moving Platform', cat: 'platform', kind: 'mover',    w: 6, h: 1 },
     spinner3: { name: 'Spinner',         cat: 'platform', kind: 'spinner',  w: 3, h: 3, len: 3, period: 4,
@@ -105,6 +113,36 @@
   var FINISH = { x: 36 * TILE, y: 15 * TILE, w: 3 * TILE, h: 4 * TILE };
   var WORLD = { id: 0, type: '__world' };
 
+  // pieces that never show up in the pool (still placeable by tests / debug tools). Add a piece id here to retire it for now.
+  var HIDDEN_FROM_POOL = ['pendulum3', 'pendulum5'];
+  var SHAPE_GROUP = 'shape';
+
+  // occupied cells of a piece inside its (rotated) bounding box. Rectangles are just "every cell".
+  function shapeCells(def, r) {
+    var w = def.w, h = def.h, cells = def.cells;
+    if (!cells) { var all = []; for (var y0 = 0; y0 < ((r % 2) ? w : h); y0++) for (var x0 = 0; x0 < ((r % 2) ? h : w); x0++) all.push([x0, y0]); return all; }
+    for (var k = 0; k < (r % 4 + 4) % 4; k++) {                 // quarter turn clockwise: (x, y) -> (h - 1 - y, x), box becomes h x w
+      cells = cells.map(function (c) { return [h - 1 - c[1], c[0]]; });
+      var t = w; w = h; h = t;
+    }
+    return cells;
+  }
+  // the same cells as a few solid rectangles (row runs merged downwards) so players slide over flat tops without seams
+  function shapeRects(pc) {
+    var def = PIECES[pc.type], cs = shapeCells(def, pc.r), rows = {}, out = [], open = {};
+    cs.forEach(function (c) { (rows[c[1]] = rows[c[1]] || []).push(c[0]); });
+    Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }).forEach(function (y) {
+      var xs = rows[y].sort(function (a, b) { return a - b; }), runs = [];
+      xs.forEach(function (x) { var l = runs[runs.length - 1]; if (l && l.x + l.w === x) l.w++; else runs.push({ x: x, w: 1 }); });
+      var next = {};
+      runs.forEach(function (rn) {
+        var key = rn.x + ':' + rn.w, o = open[key];
+        if (o) { o.h++; next[key] = o; } else { o = { x: rn.x, y: y, w: rn.w, h: 1 }; out.push(o); next[key] = o; }
+      });
+      open = next;
+    });
+    return out.map(function (o) { return { x: (pc.gx + o.x) * TILE, y: (pc.gy + o.y) * TILE, w: o.w * TILE, h: o.h * TILE }; });
+  }
   function dims(def, r) { return (r % 2) ? { w: def.h, h: def.w } : { w: def.w, h: def.h }; }
   function cycleRot(type, r) {
     var rots = PIECES[type].rots || [0, 1, 2, 3];
@@ -163,14 +201,12 @@
   }
   function stamp(occ, pc) {
     if (isCoat(pc.type)) return;                         // coats sit ON pieces: they never block other pieces
-    var d = dims(PIECES[pc.type], pc.r);
-    for (var y = pc.gy; y < pc.gy + d.h; y++) for (var x = pc.gx; x < pc.gx + d.w; x++) occ[y][x] = 1;
+    shapeCells(PIECES[pc.type], pc.r).forEach(function (c) { occ[pc.gy + c[1]][pc.gx + c[0]] = 1; });
   }
   function canPlace(occ, type, gx, gy, r) {
     var d = dims(PIECES[type], r);
     if (gx < 0 || gy < 0 || gx + d.w > COLS || gy + d.h > ROWS) return false;
-    for (var y = gy; y < gy + d.h; y++) for (var x = gx; x < gx + d.w; x++) if (occ[y][x]) return false;
-    return true;
+    return shapeCells(PIECES[type], r).every(function (c) { return !occ[gy + c[1]][gx + c[0]]; });
   }
   function snap(type, r, cx, cy) {
     var d = dims(PIECES[type], r);
@@ -201,9 +237,7 @@
 
   /* ---------- rest-pose geometry & the glue layout ---------- */
   function footprintCells(pc) {
-    var d = dims(PIECES[pc.type], pc.r), out = [];
-    for (var y = pc.gy; y < pc.gy + d.h; y++) for (var x = pc.gx; x < pc.gx + d.w; x++) out.push([x, y]);
-    return out;
+    return shapeCells(PIECES[pc.type], pc.r).map(function (c) { return [pc.gx + c[0], pc.gy + c[1]]; });
   }
   function spinnerBar(pc) {
     var def = PIECES[pc.type], d = dims(def, pc.r), L = def.len * TILE;
@@ -458,7 +492,9 @@
         return b;
       }
       switch (def.kind) {
-        case 'solid': case 'ice': case 'oneway': body(def.kind, rect); break;
+        case 'solid': case 'ice': case 'oneway':
+          if (def.cells) shapeRects(pc).forEach(function (rc) { body(def.kind, rc); }); else body(def.kind, rect);
+          break;
         case 'conveyor': body('conveyor', rect, { dir: pc.r === 2 ? -1 : 1 }); break;
         case 'mover': body('solid', dynamicPos(pc, 0)); break;
         case 'spinner': body('solid', spinnerBar(pc)); break;
@@ -947,7 +983,7 @@
     GROUND_ACC: GROUND_ACC, GROUND_TURN: GROUND_TURN, GROUND_DRAG: GROUND_DRAG, AIR_ACC: AIR_ACC, AIR_TURN: AIR_TURN, AIR_DRAG: AIR_DRAG,
     FIXED_SOLID: FIXED_SOLID, FIXED_RESERVED: FIXED_RESERVED, SLIME_PAD: SLIME_PAD,
     dims: dims, cycleRot: cycleRot, makeOcc: makeOcc, stamp: stamp, canPlace: canPlace, snap: snap,
-    SAWBLOCK_R: SAWBLOCK_R, SAWBLOCK_T: SAWBLOCK_T, dynamicPos: dynamicPos, spinnerBar: spinnerBar, restCells: restCells, footprintCells: footprintCells,
+    SAWBLOCK_R: SAWBLOCK_R, SAWBLOCK_T: SAWBLOCK_T, dynamicPos: dynamicPos, spinnerBar: spinnerBar, restCells: restCells, footprintCells: footprintCells, shapeCells: shapeCells, shapeRects: shapeRects, HIDDEN_FROM_POOL: HIDDEN_FROM_POOL, SHAPE_GROUP: SHAPE_GROUP,
     canPlaceSlime: canPlaceCoat, canPlaceCoat: canPlaceCoat, coatValidCells: coatValidCells, previewLinks: previewLinks, buildLayout: buildLayout,
     isCoat: isCoat, isBomb: isBomb, isMotorKind: isMotorKind, detonate: detonate,
     pendulumBob: pendulumBob, pendulumPivot: pendulumPivot, pistonGeom: pistonGeom, pistonOffset: pistonOffset,

@@ -107,7 +107,9 @@ The same keyboard controls also work if you open the join link in a normal brows
 
 ## Files
 
-- `index.html`: one page. With `?join=<id>` it becomes the phone controller, otherwise it is the host.
+- `index.html`: one page with three modes. No parameters = **landing page** (`landing.js`: *Host a game* or *Join a game*); `?host=1` = the host screen; `?join=CODE` = the phone controller.
+- `room.js`: the short game code (4 characters, no look-alikes like O/0 or I/1) and its mapping to the PeerJS id (`scramble-` + code). If a code is already taken on the shared PeerJS broker the host quietly picks another.
+- `touchguard.js`: keeps phones from zooming by accident (see Phones).
 - `sim.js`: physics, pieces, placement grid, scoring (also runs in Node).
 - `render.js`: drawing code (flat shapes for pieces, sprites for players).
 - `i18n.js` + `lang/en.json` + `lang/es.json`: translations (see Languages).
@@ -176,3 +178,17 @@ Pair a controller with the device that runs the **host** (Bluetooth works on And
 | Start the game | Options |
 
 It rumbles on death and at the goal where the browser allows it. It uses the browser's "standard" gamepad layout (`gamepad.js`); DS4 and DualSense report it in Chrome, Edge, Safari and Android. Firefox on some systems reports a raw layout, where the buttons can differ.
+
+## Joining and hosting
+
+Open the site to get the landing page. **Host a game** opens the host screen, which shows a QR code and a big 4-character **game code**. Phones either scan the QR code or open the site, tap **Join a game** and type the code (that is also how you join from a home-screen icon, where scanning would open Safari instead). Old links with `?join=uchlan-xxxxxx` still work.
+
+## Phones: zoom
+
+iOS Safari ignores `user-scalable=no`, so `touchguard.js` blocks pinch and double-tap zoom in JavaScript (plus `touch-action: manipulation` in CSS) and tries to snap back if the page does end up zoomed. Inputs are 16px or larger so focusing them never triggers Safari's auto-zoom. The snap-back is best effort; if a phone is ever stuck zoomed, pinching out or reloading fixes it.
+
+## Pool rules: hiding pieces and shaped platforms
+
+- **Hiding a piece:** add its id to `HIDDEN_FROM_POOL` at the top of `sim.js` (currently both pendulums). It never shows up in a pool, but the piece still exists, so old tests, debug tools and saved layouts keep working. Remove the id to bring it back.
+- **Shaped platforms** (`bar4`, `tee`, `zig`, `zag`, `hook`, `hookr`): plain platforms made of 4 squares in different layouts. A piece with a `cells` list occupies only those squares inside its bounding box, rotation turns the squares, other pieces can use the empty notches, and bombs and coats only see the real squares. Physically each one is a few merged rectangles so you can walk across a flat top without snagging.
+- **Nested pool:** they are tagged `group: 'shape'` and are *not* in the main pool one by one. The pool gets a single "shaped platform" slot, which counts like any other piece, and that slot turns into a random shape (never the same shape twice in a pool while there are others left). On average about 0.45 shaped platforms show up per pool, at most one in the pool sizes I tested, and the slot also counts as a safe platform for the kinder pools after give-ups. To add a shape, add an entry with `group: 'shape'` and a `cells` list.

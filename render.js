@@ -195,6 +195,26 @@
     applyCtx(ctx, poseFor(o, pc, t));
     switch (def.kind) {
       case 'solid':
+        if (def.cells) {                                   // multi-cell platform: draw cell by cell, edges only where there is no neighbour
+          var sc = U.shapeCells(def, pc.r), has = {};
+          sc.forEach(function (c) { has[c[0] + ',' + c[1]] = 1; });
+          sc.forEach(function (c) {
+            var cx = x + c[0] * TILE, cy = y + c[1] * TILE, nu = has[c[0] + ',' + (c[1] - 1)], nd = has[c[0] + ',' + (c[1] + 1)], nl = has[(c[0] - 1) + ',' + c[1]], nr = has[(c[0] + 1) + ',' + c[1]];
+            ctx.fillStyle = '#566383'; ctx.fillRect(cx - (nl ? 0.5 : 0), cy - (nu ? 0.5 : 0), TILE + (nl ? 0.5 : 0) + (nr ? 0.5 : 0), TILE + (nu ? 0.5 : 0) + (nd ? 0.5 : 0));
+            if (!nu) { ctx.fillStyle = '#7587ad'; ctx.fillRect(cx + (nl ? 0 : 2), cy + 2, TILE - (nl ? 0 : 2) - (nr ? 0 : 2), 5); }
+            ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 2; ctx.beginPath();
+            if (!nu) { ctx.moveTo(cx, cy + 1); ctx.lineTo(cx + TILE, cy + 1); }
+            if (!nd) { ctx.moveTo(cx, cy + TILE - 1); ctx.lineTo(cx + TILE, cy + TILE - 1); }
+            if (!nl) { ctx.moveTo(cx + 1, cy); ctx.lineTo(cx + 1, cy + TILE); }
+            if (!nr) { ctx.moveTo(cx + TILE - 1, cy); ctx.lineTo(cx + TILE - 1, cy + TILE); }
+            ctx.stroke();
+            ctx.strokeStyle = 'rgba(0,0,0,.14)'; ctx.lineWidth = 1; ctx.beginPath();
+            if (nr) { ctx.moveTo(cx + TILE, cy + 6); ctx.lineTo(cx + TILE, cy + TILE - 2); }
+            if (nd) { ctx.moveTo(cx + 2, cy + TILE); ctx.lineTo(cx + TILE - 2, cy + TILE); }
+            ctx.stroke();
+          });
+          break;
+        }
         ctx.fillStyle = '#566383'; rr(ctx, x, y, w, h, 4); ctx.fill();
         ctx.fillStyle = '#7587ad'; ctx.fillRect(x + 2, y + 2, w - 4, 5);
         ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = 1;

@@ -108,3 +108,22 @@ button.big:active { filter: brightness(1.25); transform: scale(.98); }
 #upd button { flex: none; background: #2fb36e; color: #fff; border: 0; border-radius: 10px; padding: 8px 14px; font-size: 14px; font-weight: bold; }
 #upd.hidden { display: none; }
 @keyframes updIn { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
+
+/* landing page */
+body.landing { overflow: auto; }
+#landing { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box;
+  background: radial-gradient(ellipse at 50% 20%, #1c2450 0%, #0c1022 70%); overflow: auto; }
+#landing .lbox { width: 100%; max-width: 440px; text-align: center; margin: auto; }
+#landing h1 { margin: 0 0 6px; color: #f2c94c; font-size: 38px; text-transform: uppercase; letter-spacing: 1px; text-shadow: 0 3px 0 rgba(0,0,0,.5); }
+#landing .tag { margin: 0 0 22px; color: #c9d3ff; font-size: 15px; }
+#landing .lbtn { display: block; width: 100%; margin: 0 0 12px; padding: 16px 14px; border: 2px solid #39406a; border-radius: 16px; background: #1a2145; color: #fff; text-align: center; }
+#landing .lbtn b { display: block; font-size: 22px; }
+#landing .lbtn small { display: block; margin-top: 4px; font-size: 13px; color: #b9c4ee; }
+#landing .lbtn.primary { background: linear-gradient(180deg, #38c27e, #249a62); border-color: #6ee0a8; }
+#landing .lbtn.primary small { color: #e6fff2; }
+#landing .lbtn.ghost { background: transparent; }
+#landing .tip { margin: 16px 0 0; font-size: 12px; color: #8f9bd0; }
+#landing .err { min-height: 18px; margin: 4px 0 10px; color: #ff9a9a; font-size: 14px; }
+#landing .lcode { width: 100%; box-sizing: border-box; font-size: 44px; font-weight: bold; letter-spacing: 12px; text-align: center; text-transform: uppercase; padding: 12px 0 12px 12px;
+  border-radius: 14px; border: 2px solid #39406a; background: #111633; color: #f2c94c; }
+html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }

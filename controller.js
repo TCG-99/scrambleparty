@@ -1,8 +1,9 @@
 /* Scramble Party - CONTROLLER (runs on each phone) */
 (function () {
   'use strict';
-  var qs = new URLSearchParams(location.search), hostId = qs.get('join');
-  if (!hostId) return;
+  var qs = new URLSearchParams(location.search), joinParam = qs.get('join');
+  if (!joinParam) return;
+  var hostId = window.UCH.room.peerId(joinParam);
   // local=1: this page is embedded in the host tab (debug overlay) and talks to it with postMessage, no PeerJS / no internet
   var LOCAL = qs.get('local') === '1' && window.parent !== window, DBG = qs.get('dbg') || '';
 
@@ -105,9 +106,18 @@
     var fe = document.getElementById('face');
     if (me.skin) { fe.appendChild(R.faceCanvas(me.skin, 30)); } else { fe.className = 'dot'; fe.style.background = me.color; }
     var fs = document.getElementById('fs');
-    fs.onclick = function () { var el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen || function () {}).call(el); };
+    var el = document.documentElement, canFs = !!(el.requestFullscreen || el.webkitRequestFullscreen), standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches);
+    if (standalone) fs.style.display = 'none';                       // already opened from the home screen: no bars to hide
+    fs.onclick = function () {
+      if (!canFs) { flashLong(T('ctrl.fsIos')); return; }            // iPhone Safari has no Fullscreen API (iPad does)
+      try { var p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el); if (p && p.then) p.then(function () { try { screen.orientation.lock('landscape').catch(function () {}); } catch (e) { /* ignore */ } }, function () {}); } catch (e) { /* ignore */ }
+    };
   }
 
+  function flashLong(t) {
+    var f = document.createElement('div'); f.className = 'flash'; f.style.maxWidth = '80%'; f.style.fontSize = '14px'; f.textContent = t; main.appendChild(f);
+    setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 6000);
+  }
   function flash(t) {
     var f = document.createElement('div'); f.className = 'flash'; f.textContent = t; main.appendChild(f);
     setTimeout(function () { if (f.parentNode) f.parentNode.removeChild(f); }, 1400);
@@ -130,6 +140,11 @@
     u.className = on ? 'upd' : 'hidden';
   }
   if (U.update) U.update.onChange(showUpdate);
+
+  function fitCtrl() { var r = document.getElementById('ctrl'); if (!r) return; var vv = window.visualViewport, h = Math.round(vv ? vv.height : window.innerHeight); r.style.height = h + 'px'; }
+  window.addEventListener('resize', fitCtrl); window.addEventListener('orientationchange', function () { setTimeout(fitCtrl, 250); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fitCtrl);
+  fitCtrl();
 
   function render() {
     resetInput();

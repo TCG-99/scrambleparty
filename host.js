@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var qs = new URLSearchParams(location.search);
-  if (qs.get('join')) return; // controller mode handled by controller.js
+  if (qs.get('join') || !qs.get('host')) return; // controller mode is controller.js, the landing page is landing.js
 
   var U = window.UCH, R = U.R, TILE = U.TILE, W = U.W, H = U.H, PIECES = U.PIECES;
   var T = U.T;
@@ -23,21 +23,32 @@
   var rings = [], fading = [], fadeLayout = null;
   var giveUps = 0;                       // players who gave up in the current/last run: makes the next pool kinder
   var peerState = 'connecting', peerErr = '';
-  var hostId = 'uchlan-' + Math.random().toString(36).slice(2, 8);
+  var hostId = U.room.newCode(), codeTries = 0;      // the short code players type or scan
   var lanIp = localStorage.getItem('uch_lan') || '';
   var keys = {};
 
   /* ---------------- networking ---------------- */
-  var peer = new Peer(hostId);
-  peer.on('open', function () { peerState = 'ready'; });
-  peer.on('error', function (e) { peerState = 'error'; peerErr = e.type || String(e); console.warn('peer error', e); });
-  peer.on('disconnected', function () { setTimeout(function () { try { if (!peer.destroyed) peer.reconnect(); } catch (e) { /* ignore */ } }, 3000); });
-  peer.on('connection', function (conn) {
-    var pl = null;
-    conn.on('data', function (m) { pl = onMsg(conn, pl, m) || pl; });
-    conn.on('close', function () { if (pl && pl.conn === conn) { pl.connected = false; onDisconnect(pl); } });
-    conn.on('error', function () { if (pl && pl.conn === conn) { pl.connected = false; onDisconnect(pl); } });
-  });
+  var peer = null;
+  function startPeer() {
+    peer = new Peer(U.room.peerId(hostId));
+    var me = peer;
+    me.on('open', function () { peerState = 'ready'; });
+    me.on('error', function (e) {
+      if (e && e.type === 'unavailable-id' && codeTries++ < 8) {            // somebody else on the shared broker has this code: take another
+        try { me.destroy(); } catch (x) { /* ignore */ }
+        hostId = U.room.newCode(); peerState = 'connecting'; startPeer(); return;
+      }
+      peerState = 'error'; peerErr = e.type || String(e); console.warn('peer error', e);
+    });
+    me.on('disconnected', function () { setTimeout(function () { try { if (!me.destroyed) me.reconnect(); } catch (x) { /* ignore */ } }, 3000); });
+    me.on('connection', function (conn) {
+      var pl = null;
+      conn.on('data', function (m) { pl = onMsg(conn, pl, m) || pl; });
+      conn.on('close', function () { if (pl && pl.conn === conn) { pl.connected = false; onDisconnect(pl); } });
+      conn.on('error', function () { if (pl && pl.conn === conn) { pl.connected = false; onDisconnect(pl); } });
+    });
+  }
+  startPeer();
 
   function send(p, msg) { try { if (p.conn && p.conn.open) p.conn.send(msg); } catch (e) { /* ignore */ } }
   function active() { return players.filter(function (p) { return p.active && p.connected; }); }
@@ -162,17 +173,21 @@
   // still has 4 pieces to choose from, and the pool always mixes platforms, hazards and helpers.
   // `gave` = how many players gave up (got stuck) last round. That makes the pool kinder: the table grows a little,
   // gets more plain "safe" platforms, and bombs become likelier (and bigger) so the mess can be cleared.
-  var SAFE_PLATFORMS = ['plank3', 'plank5', 'block2', 'oneway'];
+  var SAFE_PLATFORMS = ['plank3', 'plank5', 'block2', 'oneway', '*shape'];
+  var SHAPE_SLOT = '*shape';             // one pool slot that turns into a random multi-cell platform (the nested pool)
   function buildPool(n, gave) {
     gave = Math.max(0, gave | 0);
     var extra = Math.min(gave, 2), base = n;
     n += extra;
-    var all = Object.keys(PIECES).filter(function (t) { return !U.isBomb(t); }), byCat = { platform: [], hazard: [], helper: [] }, picks = [];
-    all.forEach(function (t) { byCat[PIECES[t].cat].push(t); });
+    var shapes = Object.keys(PIECES).filter(function (t) { return PIECES[t].group === U.SHAPE_GROUP && U.HIDDEN_FROM_POOL.indexOf(t) < 0; });
+    var all = Object.keys(PIECES).filter(function (t) { return !U.isBomb(t) && !PIECES[t].group && U.HIDDEN_FROM_POOL.indexOf(t) < 0; }), byCat = { platform: [], hazard: [], helper: [] }, picks = [];
+    if (shapes.length) all.push(SHAPE_SLOT);
+    all.forEach(function (t) { byCat[t === SHAPE_SLOT ? 'platform' : PIECES[t].cat].push(t); });
+    var safeList = SAFE_PLATFORMS.filter(function (t) { return t !== SHAPE_SLOT || shapes.length; });
     function take(list, k) { shuffle(list.slice()).slice(0, k).forEach(function (t) { picks.push(t); }); }
     take(byCat.platform, 2); take(byCat.hazard, 2); take(byCat.helper, 1);
-    var safe = shuffle(SAFE_PLATFORMS.filter(function (t) { return picks.indexOf(t) < 0; }));
-    for (var s = 0; s < extra; s++) picks.push(safe.length ? safe.pop() : SAFE_PLATFORMS[(Math.random() * SAFE_PLATFORMS.length) | 0]);
+    var safe = shuffle(safeList.filter(function (t) { return picks.indexOf(t) < 0; }));
+    for (var s = 0; s < extra; s++) picks.push(safe.length ? safe.pop() : safeList[(Math.random() * safeList.length) | 0]);
     var guaranteed = picks.length;
     var rest = shuffle(all.filter(function (t) { return picks.indexOf(t) < 0; }));
     while (picks.length < n) { if (!rest.length) rest = shuffle(all.slice()); picks.push(rest.pop()); }
@@ -183,6 +198,8 @@
       var roll = Math.random();
       picks[picks.length - 1 - b] = roll < 0.5 - bigger ? bombs[0] : roll < 0.85 ? bombs[1] : bombs[2];
     }
+    var bag = shuffle(shapes.slice());                                   // resolve each shaped-platform slot, avoiding repeats while we can
+    picks = picks.map(function (t) { if (t !== SHAPE_SLOT) return t; if (!bag.length) bag = shuffle(shapes.slice()); return bag.pop(); });
     return shuffle(picks).map(function (t, i) { return { oid: i + 1, type: t, by: null }; });
   }
   function remainingOffers() {
@@ -543,9 +560,14 @@
         if (v != null) { lanIp = v.trim(); localStorage.setItem('uch_lan', lanIp); }
       }, '#c9831f');
     } else {
-      drawQR(url, 95, 210, 400);
-      txt(url.replace(/^https?:\/\//, ''), 295, 640, 13, '#9fb0ea');
-      txt(T('lobby.scan'), 295, 662, 14, '#c9d3ff');
+      drawQR(url, 155, 205, 280);
+      txt(T('lobby.code'), 295, 520, 15, '#9fb0ea');
+      ctx.font = 'bold 64px "Trebuchet MS", "Segoe UI", sans-serif'; ctx.textAlign = 'center';
+      var cw2 = 52, cx0 = 295 - (hostId.length - 1) * cw2 / 2;
+      for (var ci = 0; ci < hostId.length; ci++) { ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText(hostId[ci], cx0 + ci * cw2, 585); ctx.fillStyle = '#f2c94c'; ctx.fillText(hostId[ci], cx0 + ci * cw2, 585); }
+      txt(T('lobby.orCode'), 295, 622, 13, '#c9d3ff');
+      txt(url.replace(/^https?:\/\//, '').replace(/\?.*$/, ''), 295, 642, 13, '#9fb0ea');
+      txt(T('lobby.scan'), 295, 662, 14, '#7b84a8');
     }
 
     panel(560, 150, 660, 520);
@@ -931,5 +953,5 @@
     occ = U.makeOcc(pieces); layout = U.buildLayout(pieces);
     uid = Math.max.apply(null, [uid].concat(pieces.map(function (p) { return p.id; })));
   }
-  window.__uchHost = { dbgSetPieces: dbgSetPieces, dbgStartRun: function () { startRun(); }, dbgForceRunGo: function () { runT = 0; }, dbgBuildPool: function (n, g) { return buildPool(n, g).map(function (o) { return o.type; }); }, get giveUps() { return giveUps; }, dbgMsg: function (id, m) { var r = onMsg(null, id ? byId[id] : null, m); return r ? r.id : null; }, dbgPlace: function (type, gx, gy, r) { var k = players.filter(function (q) { return q.kbd; })[0]; k.piece = { type: type }; k.placed = false; k.r = r || 0; var d = U.dims(PIECES[type], k.r); k.cx = (gx + d.w / 2) * TILE; k.cy = (gy + d.h / 2) * TILE; doPlace(k); return k.placed; }, players: players, get phase() { return phase; }, get pieces() { return pieces; }, get pool() { return pool; }, get sim() { return sim; }, get layout() { return layout; } }; // handy for debugging in the console
+  window.__uchHost = { dbgPeerReady: function () { peerState = 'ready'; }, get hostId() { return hostId; }, dbgSetPieces: dbgSetPieces, dbgStartRun: function () { startRun(); }, dbgForceRunGo: function () { runT = 0; }, dbgBuildPool: function (n, g) { return buildPool(n, g).map(function (o) { return o.type; }); }, get giveUps() { return giveUps; }, dbgMsg: function (id, m) { var r = onMsg(null, id ? byId[id] : null, m); return r ? r.id : null; }, dbgPlace: function (type, gx, gy, r) { var k = players.filter(function (q) { return q.kbd; })[0]; k.piece = { type: type }; k.placed = false; k.r = r || 0; var d = U.dims(PIECES[type], k.r); k.cx = (gx + d.w / 2) * TILE; k.cy = (gy + d.h / 2) * TILE; doPlace(k); return k.placed; }, players: players, get phase() { return phase; }, get pieces() { return pieces; }, get pool() { return pool; }, get sim() { return sim; }, get layout() { return layout; } }; // handy for debugging in the console
 })();
