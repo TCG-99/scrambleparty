@@ -21,6 +21,7 @@
   var st = { phase: 'join' };
   var giveHeld = false, giveStart = 0, giveRaf = 0, GIVE_MS = 1500;
   var ax = 0, jumpHeld = false, stick = { x: 0, y: 0 }, lastStick = { x: 9, y: 9 };
+  var coatTimer = 0, inSeq = 0, lastInAt = 0, calmUntil = 0, rtt = 0, route = '';
   var retryTimer = null, connectTimer = null, joined = false;
 
   function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) { /* ignore */ } }
@@ -51,7 +52,7 @@
     peer = new Peer();
     connectTimer = setTimeout(function () { fail(T('ctrl.unreachable')); }, 15000);
     peer.on('open', function () {
-      conn = peer.connect(hostId, { reliable: true });
+      conn = peer.connect(hostId, { reliable: false, serialization: 'json' });   // unordered: a late packet never holds up the ones behind it
       conn.on('open', function () { clearTimeout(connectTimer); send({ t: 'hello', key: key, name: myName }); });
       conn.on('data', onData);
       conn.on('close', function () { onLost(); });
@@ -83,12 +84,14 @@
         if (m.name && m.name !== myName) { myName = m.name; try { localStorage.setItem(NAMEN, myName); } catch (e) { /* ignore */ } }
         if (st.phase === 'lobby') render();
         break;
+      case 'pong': if (m.ts) { var d = Date.now() - m.ts; if (d >= 0 && d < 5000) { rtt = rtt ? rtt * 0.7 + d * 0.3 : d; badge(); } } break;
       case 'phase': st = m; hideOverlay(); render(); break;
-      case 'pool': if (st.phase === 'pick') { st.offers = m.offers; renderPick(); } break;
-      case 'picked': st.mine = m.type; buzz(30); if (st.phase === 'pick') renderPick(); break;
+      case 'pool': if (st.phase === 'pick') { st.offers = m.offers; if (!updatePool()) renderPick(); } break;
+      case 'warn': if (st.phase === 'place' && !st.placed) { buzz([80, 60, 80]); urgentPlace(m.valid); } break;
+      case 'picked': st.mine = m.type; st.mineSlime = m.slime || null; buzz(30); if (st.phase === 'pick') renderPick(); break;
       case 'pickfail':
         st.offers = m.offers; buzz([60, 40, 60]);
-        if (st.phase === 'pick') { renderPick(); flash(T('ctrl.taken')); }
+        if (st.phase === 'pick') { if (!updatePool()) renderPick(); flash(T('ctrl.taken')); }
         break;
       case 'placed':
         if (m.ok) { st.placed = true; buzz(30); renderPlace(); }
@@ -102,7 +105,7 @@
   /* ---------- views ---------- */
   function renderBar() {
     bar.innerHTML = '<span id="face"></span><b>' + esc(me.name || '') + '</b>' +
-      '<span class="sp"></span><button id="fs" title="' + esc(T('ctrl.fullscreen')) + '">&#x26F6;</button>';
+      '<span class="sp"></span><span id="net" class="net"></span><button id="fs" title="' + esc(T('ctrl.fullscreen')) + '">&#x26F6;</button>';
     var fe = document.getElementById('face');
     if (me.skin) { fe.appendChild(R.faceCanvas(me.skin, 30)); } else { fe.className = 'dot'; fe.style.background = me.color; }
     var fs = document.getElementById('fs');
@@ -127,7 +130,7 @@
     o.innerHTML = '<h2>' + title + '</h2><p>' + sub + '</p>';
     main.appendChild(o);
   }
-  function resetInput() { ax = 0; jumpHeld = false; stick.x = 0; stick.y = 0; setGive(false); send({ t: 'in', ax: 0, j: false }); }
+  function resetInput() { ax = 0; jumpHeld = false; stick.x = 0; stick.y = 0; setGive(false); sendIn(); }
 
   // "new version" notice: shown on the lobby/between rounds, never while you are running
   function showUpdate() {
@@ -195,23 +198,54 @@
     return true;
   }
 
+  // taken pieces stay where they are, greyed out with the taker's name, so the list never shifts under a thumb
+  function paintTaken() {
+    var cards = main.querySelectorAll('.card');
+    (st.offers || []).forEach(function (o, i) {
+      var cd = cards[i]; if (!cd) return;
+      var gone = !!o.by; cd.classList.toggle('gone', gone); cd.disabled = gone;
+      var tag = cd.querySelector('.takenTag');
+      if (tag) { tag.textContent = gone ? T('ctrl.takenBy', { name: o.byName || '' }) : ''; tag.style.color = o.byColor || ''; }
+    });
+  }
+  // in-place refresh: returns false when the grid on screen no longer matches (then the caller redraws)
+  function updatePool() {
+    var cards = main.querySelectorAll('.grid .card');
+    if (!cards.length || cards.length !== (st.offers || []).length) return false;
+    for (var i = 0; i < cards.length; i++) if (String(cards[i].getAttribute('data-oid')) !== String(st.offers[i].oid)) return false;
+    paintTaken();
+    return true;
+  }
+  function urgentPlace(valid) {
+    var b = document.getElementById('plc'); if (!b) return;
+    b.classList.add('urgent'); b.textContent = T('ctrl.placeNow');
+    if (valid === false) flash(T('ctrl.warnMove'));
+  }
   function renderPick() {
     if (waitingFor(st.active)) return;
     if (st.mine) {
       main.innerHTML = '<div class="center"><h2>' + esc(T('ctrl.youPicked')) + '</h2><canvas id="pic" width="200" height="120"></canvas><h2>' + esc(U.pieceName(st.mine)) + '</h2><p>' + esc(T('ctrl.waitingOthers')) + '</p></div>';
-      R.pieceIcon(document.getElementById('pic'), st.mine);
+      R.pieceIcon(document.getElementById('pic'), st.mine, st.mineSlime);
       return;
     }
     var html = '<div class="head">' + esc(T('ctrl.pickTitle')) + '</div><div class="grid">';
     (st.offers || []).forEach(function (o) {
-      var tip = U.pieceTip(o.type);
-      html += '<button class="card ' + PIECES[o.type].cat + '" data-oid="' + o.oid + '"><canvas width="120" height="64"></canvas><span>' + esc(U.pieceName(o.type)) + '</span>' + (tip ? '<small>' + esc(tip) + '</small>' : '') + '</button>';
+      var tip = U.pieceTip(o.type), isCoat = PIECES[o.type].kind === 'coat';
+      html += '<button class="card ' + PIECES[o.type].cat + (isCoat ? ' coat' : '') + (o.by ? ' gone' : '') + '" data-oid="' + o.oid + '"' + (o.by ? ' disabled' : '') + '><canvas width="120" height="64"></canvas><span>' + esc(U.pieceName(o.type)) + '</span>' +
+        (isCoat ? '<em class="onblock">' + esc(T('ctrl.onBlock')) + '</em>' : (tip ? '<small>' + esc(tip) + '</small>' : '')) + '<i class="takenTag"></i></button>';
     });
     main.innerHTML = html + '</div>';
+    paintTaken();
     var cards = main.querySelectorAll('.card');
+    clearInterval(coatTimer);
+    coatTimer = setInterval(function () {                              // keeps the "drop it ON a block" arrow bobbing
+      (st.offers || []).forEach(function (o, i) { if (cards[i] && PIECES[o.type].kind === 'coat' && cards[i].isConnected) R.pieceIcon(cards[i].querySelector('canvas'), o.type); });
+      if (!cards[0] || !cards[0].isConnected) clearInterval(coatTimer);
+    }, 120);
     (st.offers || []).forEach(function (o, i) {
-      R.pieceIcon(cards[i].querySelector('canvas'), o.type);
+      R.pieceIcon(cards[i].querySelector('canvas'), o.type, o.slime);
       cards[i].onclick = function () {
+        if (cards[i].classList.contains('gone')) return;
         // instant local feedback; the host's answer (picked / pickfail) replaces this view
         buzz(20);
         var grid = main.querySelector('.grid');
@@ -243,21 +277,25 @@
     main.innerHTML = '<div class="pinfo"><canvas id="pic" width="90" height="54"></canvas><div><b>' + esc(name) + '</b><small>' + esc(placeHint(st.piece.type)) + '</small></div></div>' +
       '<div class="zones"><div id="stick" class="zone stick"><div class="hint">' + esc(T('ctrl.drag')) + '</div><div class="knob"></div></div>' +
       '<div class="zone btns"><button id="rot" class="big alt">' + esc(T('ctrl.rotate')) + '</button><button id="plc" class="big ok">' + esc(T('ctrl.place')) + '</button></div></div>';
-    R.pieceIcon(document.getElementById('pic'), st.piece.type);
+    R.pieceIcon(document.getElementById('pic'), st.piece.type, st.piece.slime);
     bindStick(document.getElementById('stick'));
     document.getElementById('rot').onclick = function () { buzz(10); send({ t: 'rot' }); };
     document.getElementById('plc').onclick = function () { send({ t: 'place' }); };
+    if (st.warn) urgentPlace();
   }
 
   function renderRun() {
     if (waitingFor(st.active)) return;
     giveHeld = false;
     main.innerHTML = '<div class="zones run"><div id="pad" class="zone pad"><div class="half l">&#9664;</div><div class="half r">&#9654;</div></div>' +
-      '<div class="mid"><button id="gup" class="gup" type="button"><span>' + T('ctrl.giveUp') + '</span></button><small>' + T('ctrl.giveUpHint') + '</small></div>' +
+      '<div class="mid"><button id="psh" class="psh" type="button">' + esc(T('ctrl.push')) + '</button><button id="gup" class="gup" type="button"><span>' + T('ctrl.giveUp') + '</span></button><small>' + T('ctrl.giveUpHint') + '</small></div>' +
       '<div id="jmp" class="zone jump"><div class="bigbtn">' + esc(T('ctrl.jump')) + '</div></div></div>';
     bindPad(document.getElementById('pad'));
     bindJump(document.getElementById('jmp'));
     bindGiveUp(document.getElementById('gup'));
+    var psh = document.getElementById('psh');
+    psh.addEventListener('pointerdown', function (e) { e.preventDefault(); psh.classList.add('on'); buzz(25); send({ t: 'push' }); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { psh.addEventListener(n, function () { psh.classList.remove('on'); }); });
   }
 
   function renderScore() {
@@ -278,7 +316,8 @@
   }
 
   /* ---------- touch controls ---------- */
-  function setAx(v) { if (v === ax) return; ax = v; send({ t: 'in', ax: ax, j: jumpHeld }); }
+  function sendIn() { send({ t: 'in', ax: ax, j: jumpHeld, q: ++inSeq }); lastInAt = Date.now(); }
+  function setAx(v) { if (v === ax) return; ax = v; sendIn(); }
 
   function bindPad(el) {
     var id = null;
@@ -316,7 +355,7 @@
 
   function bindJump(el) {
     var id = null;
-    function set(v) { if (jumpHeld === v) return; jumpHeld = v; el.classList.toggle('on', v); send({ t: 'in', ax: ax, j: jumpHeld }); }
+    function set(v) { if (jumpHeld === v) return; jumpHeld = v; el.classList.toggle('on', v); sendIn(); }
     el.addEventListener('pointerdown', function (e) { if (id !== null) return; id = e.pointerId; el.setPointerCapture(id); set(true); e.preventDefault(); });
     function end(e) { if (e.pointerId !== id) return; id = null; set(false); }
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
@@ -358,7 +397,7 @@
       setAx((r ? 1 : 0) - (l ? 1 : 0));
       setGive(!!held.g);
       var j = !!(held[' '] || u);
-      if (j !== jumpHeld) { jumpHeld = j; send({ t: 'in', ax: ax, j: jumpHeld }); }
+      if (j !== jumpHeld) { jumpHeld = j; sendIn(); }
       var pad = document.getElementById('pad'), jb = document.getElementById('jmp');
       if (pad) { pad.classList.toggle('l', ax < 0); pad.classList.toggle('r', ax > 0); }
       if (jb) jb.classList.toggle('on', jumpHeld);
@@ -397,17 +436,42 @@
     });
   }
 
-  // heartbeat so the host can tell a sleeping phone from a thinking player
-  setInterval(function () { send({ t: 'ping' }); }, 2000);
-
-  // stream the stick vector to the host ~30x/sec while it changes
+  // Input is sent when it changes AND repeated while held, so a dropped or late packet heals within ~50ms
+  // (the host ignores anything older than the newest sequence number). Idle controllers stay quiet.
   setInterval(function () {
     if (!conn || !conn.open) return;
-    if (stick.x !== lastStick.x || stick.y !== lastStick.y) {
-      lastStick = { x: stick.x, y: stick.y };
-      send({ t: 'stick', x: +stick.x.toFixed(3), y: +stick.y.toFixed(3) });
-    }
-  }, 33);
+    var now = Date.now(), active = ax !== 0 || jumpHeld || stick.x !== 0 || stick.y !== 0;
+    var changed = stick.x !== lastStick.x || stick.y !== lastStick.y;
+    if (active || changed) calmUntil = now + 400;                   // keep repeating briefly after letting go, so the release gets through too
+    if (!active && now > calmUntil) return;
+    if (now - lastInAt >= 45) sendIn();
+    lastStick = { x: stick.x, y: stick.y };
+    send({ t: 'stick', x: +stick.x.toFixed(3), y: +stick.y.toFixed(3), q: inSeq });
+  }, 50);
+
+  // heartbeat + round-trip time: the host echoes the timestamp, we show the result as a small badge
+  function badge() {
+    var el = document.getElementById('net'); if (!el) return;
+    el.textContent = rtt ? Math.round(rtt) + ' ms' + (route ? ' \u00b7 ' + route : '') : '';
+    el.className = 'net ' + (rtt > 120 || route === 'relay' ? 'bad' : rtt > 60 ? 'mid' : 'ok');
+  }
+  function probeRoute() {                                              // is the data going straight over the wifi, or through a relay on the internet?
+    try {
+      var pc = conn && conn.peerConnection; if (!pc || !pc.getStats) return;
+      pc.getStats().then(function (rep) {
+        var pair = null, cands = {};
+        rep.forEach(function (r) { if (r.type === 'local-candidate' || r.type === 'remote-candidate') cands[r.id] = r; });
+        rep.forEach(function (r) { if (r.type === 'transport' && r.selectedCandidatePairId) pair = rep.get(r.selectedCandidatePairId); });
+        if (!pair) rep.forEach(function (r) { if (r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) pair = r; });
+        if (!pair) return;
+        var l = cands[pair.localCandidateId], rm = cands[pair.remoteCandidateId];
+        route = (l && l.candidateType === 'relay') || (rm && rm.candidateType === 'relay') ? 'relay' : (l && l.candidateType === 'host' && rm && rm.candidateType === 'host') ? 'local' : 'direct';
+        badge();
+      });
+    } catch (e) { /* ignore */ }
+  }
+  setInterval(function () { send({ t: 'ping', ts: Date.now(), rtt: Math.round(rtt), route: route }); }, 1000);
+  setInterval(probeRoute, 5000);
 
   // keep the screen awake where the browser allows it (needs https on most phones; harmless otherwise)
   try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); } catch (e) { /* ignore */ }

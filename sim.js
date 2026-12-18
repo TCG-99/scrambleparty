@@ -18,9 +18,11 @@
   var AIR_ACC = 1050, AIR_TURN = 1500, AIR_DRAG = 260;               // you mostly keep your speed in the air
   var ICE_ACC = 450, ICE_TURN = 650, ICE_DRAG = 140;
   var WALL_HUG_JUMP = 0.8, WALL_HUG_KICK = 70, WALL_HUG_LOCK = 0.05;      // wall jump while holding toward the wall = climbing hop
+  var CLIMB_UP = 150, CLIMB_DOWN = 230, CLIMB_SLIDE = 70;           // ladders: hold JUMP to climb, let go to slide down slowly
+  var PUSH_REACH = 20, PUSH_V = 330, PUSH_POP = 170, PUSH_CD = 0.9, PUSH_STUN = 0.3;   // shove: close range, in front, short cooldown (a miss costs the same)
   var SPIKE_PAD = 5;                                   // spike coat reaches a little past the surface
   var HOLE_R = 160, HOLE_PULL = 300, HOLE_KILL = 18;   // black hole: pull radius, max pull speed, kill radius
-  var CANNON_HOLD = 0.55, CANNON_SPEED = 900, DASH_SPEED = 780, DASH_LOCK = 0.2, DASH_CD = 0.3;
+  var CANNON_HOLD = 0.55, CANNON_SPEED = 900, DASH_SPEED = 700, DASH_LOCK = 0.17, DASH_CD = 0.4, DASH_BLEED = 550, DASH_BLEED_T = 1.5;   // the dash's speed fades out faster than a cannon's
   var CRUMBLE_SHAKE = 0.55, CRUMBLE_GONE = 3.5;
   var FLAME_CYCLE = 3.0, FLAME_OFF = 1.3, FLAME_WARN = 0.5, FLAME_LEN = 3.5 * TILE;
 
@@ -38,21 +40,22 @@
     hook:     { name: 'Hook Platform',   cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[0, 0], [0, 1], [1, 1], [2, 1]] },
     hookr:    { name: 'Reverse Hook',    cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[2, 0], [0, 1], [1, 1], [2, 1]] },
     oneway:   { name: 'Jump-Through',    cat: 'platform', kind: 'oneway',   w: 3, h: 1 },
-    mover:    { name: 'Moving Platform', cat: 'platform', kind: 'mover',    w: 6, h: 1 },
-    spinner3: { name: 'Spinner',         cat: 'platform', kind: 'spinner',  w: 3, h: 3, len: 3, period: 4,
+    mover:    { name: 'Moving Platform', cat: 'platform', kind: 'mover',    w: 6, h: 1, period: 4.76, reserve: 'rest', tip: 'Slides back and forth along its track. Pieces placed in the way stop it' },
+    spinner3: { name: 'Spinner',         cat: 'platform', kind: 'spinner',  w: 3, h: 3, len: 3, period: 3.92,
                 tip: 'Rotating bar (3x3 area)' },
-    spinner5: { name: 'Big Spinner',     cat: 'platform', kind: 'spinner',  w: 5, h: 5, len: 5, period: 6,
+    spinner5: { name: 'Big Spinner',     cat: 'platform', kind: 'spinner',  w: 5, h: 5, len: 5, period: 6.34,
                 tip: 'Rotating bar (5x5 area)' },
     spikes:   { name: 'Spikes',          cat: 'hazard',   kind: 'spikes',   w: 1, h: 1 },
     spikes3:  { name: 'Spike Strip',     cat: 'hazard',   kind: 'spikes',   w: 3, h: 1 },
     saw:      { name: 'Big Saw',         cat: 'hazard',   kind: 'saw',      w: 2, h: 2, rots: [0] },
     sawblock: { name: 'Saw Block',      cat: 'hazard',   kind: 'sawblock', w: 1, h: 1, rots: [0, 1, 2, 3],
                 tip: 'Solid block with a saw orbiting it on an arm you can slip through. Stand on the block or beside it and time it' },
-    railsaw:  { name: 'Rail Saw',        cat: 'hazard',   kind: 'railsaw',  w: 5, h: 1, rots: [0, 1] },
+    railsaw:  { name: 'Rail Saw',        cat: 'hazard',   kind: 'railsaw',  w: 5, h: 1, rots: [0, 1], period: 2.82, reserve: 'rest', tip: 'A saw on a rail that cuts straight through anything in its way' },
     turret:   { name: 'Crossbow',        cat: 'hazard',   kind: 'turret',   w: 1, h: 1 },
     bounce:   { name: 'Bounce Pad',      cat: 'helper',   kind: 'bounce',   w: 1, h: 1 },
     ice:      { name: 'Ice',             cat: 'helper',   kind: 'ice',      w: 4, h: 1, rots: [0] },
-    conveyor: { name: 'Conveyor',        cat: 'helper',   kind: 'conveyor', w: 4, h: 1, rots: [0, 2] },
+    conveyor: { name: 'Conveyor',        cat: 'helper',   kind: 'conveyor', w: 4, h: 1, rots: [0, 1, 2, 3], tip: 'Pushes you along. Stood on its end, each side pushes you its own way' },
+    ladder:   { name: 'Ladder',          cat: 'helper',   kind: 'ladder',   w: 1, h: 3, rots: [0], tip: 'Hold JUMP to climb, let go to slide down' },
     slime:    { name: 'Slime Blob',      cat: 'helper',   kind: 'coat', coat: 'slime', w: 1, h: 1,
                 tip: 'Drop ON a piece: sticky + glue' },
     slime3:   { name: 'Slime Strip',     cat: 'helper',   single: 'slime', kind: 'coat', coat: 'slime', w: 3, h: 1,
@@ -67,14 +70,14 @@
                   tip: 'Drop ON a piece: it becomes spiky' },
     // ---- more motors (anything glued to them rides along) ----
     // a rod (no hitbox) holding a heavy slab ("bob"). Only the slab is solid. The sweep area is reserved (slab corners dip ~0.3 tile below it).
-    pendulum3: { name: 'Pendulum',         cat: 'platform', kind: 'pendulum', w: 7, h: 4, bob: 3, amp: 0.75, period: 2.6, rots: [0],
+    pendulum3: { name: 'Pendulum',         cat: 'platform', kind: 'pendulum', w: 7, h: 4, bob: 3, amp: 0.75, period: 2.69, rots: [0],
                  tip: 'Swinging slab you can ride (7x4 area)' },
-    pendulum5: { name: 'Big Pendulum',     cat: 'platform', kind: 'pendulum', w: 9, h: 5, bob: 5, amp: 0.55, period: 3.4, rots: [0],
+    pendulum5: { name: 'Big Pendulum',     cat: 'platform', kind: 'pendulum', w: 9, h: 5, bob: 5, amp: 0.55, period: 3.35, rots: [0],
                  tip: 'Wide slow swinging slab (9x5 area)' },
-    piston:    { name: 'Piston',           cat: 'platform', kind: 'piston',   w: 1, h: 5,
-                 tip: 'Punches out 3 tiles' },
-    orbit:     { name: 'Ferris Wheel',     cat: 'platform', kind: 'orbit',    w: 6, h: 5, rots: [0, 2], period: 6,
-                 tip: 'Platform circling a 6x5 area' },
+    piston:    { name: 'Piston',           cat: 'platform', kind: 'piston',   w: 1, h: 5, period: 3.46, reserve: 'rest',
+                 tip: 'Punches out up to 3 tiles. Pieces placed in the way stop it' },
+    orbit:     { name: 'Ferris Wheel',     cat: 'platform', kind: 'orbit',    w: 7, h: 6, rots: [0, 2], period: 8.26,
+                 tip: 'Four platforms circling a 7x6 area. Rotate to change the spin' },
     crumble3:  { name: 'Crumbling Plank',  cat: 'platform', kind: 'crumble',  w: 3, h: 1,
                  tip: 'Falls away after you land' },
     crumble2:  { name: 'Crumbling Block',  cat: 'platform', kind: 'crumble',  w: 2, h: 2,
@@ -107,8 +110,8 @@
     { c0: 33, r0: 19, c1: 39, r1: 21 }    // goal platform
   ];
   var FIXED_RESERVED = [
-    { c0: 1,  r0: 14, c1: 5,  r1: 18 },   // spawn area (keep clear)
-    { c0: 35, r0: 14, c1: 39, r1: 18 }    // goal area (keep clear)
+    { c0: 1,  r0: 15, c1: 4,  r1: 18 },   // spawn area (keep clear): 4x4, just enough room to stand and jump off
+    { c0: 35, r0: 15, c1: 38, r1: 18 }    // goal area (keep clear): the flag zone plus one tile of approach
   ];
   var FINISH = { x: 36 * TILE, y: 15 * TILE, w: 3 * TILE, h: 4 * TILE };
   var WORLD = { id: 0, type: '__world' };
@@ -118,8 +121,17 @@
   var SHAPE_GROUP = 'shape';
 
   // occupied cells of a piece inside its (rotated) bounding box. Rectangles are just "every cell".
+  // moving platform / piston / rail saw only reserve the cells they occupy at rest; the area they sweep stays free to build in
+  function restReserve(def, r) {
+    var pc = { type: def.kind === 'mover' ? 'mover' : def.kind === 'piston' ? 'piston' : 'railsaw', gx: 0, gy: 0, r: r, id: 0 }, out;
+    if (def.kind === 'piston') { var pg = pistonGeom(pc); out = rectCells(pg.housing).concat(rectCells(pg.head)); }
+    else if (def.kind === 'mover') out = rectCells(dynamicPos(pc, 0));
+    else { var a = dynamicPos(pc, 0); out = [[Math.floor(a.cx / TILE), Math.floor(a.cy / TILE)]]; }
+    return out;
+  }
   function shapeCells(def, r) {
     var w = def.w, h = def.h, cells = def.cells;
+    if (def.reserve === 'rest') return restReserve(def, r);
     if (!cells) { var all = []; for (var y0 = 0; y0 < ((r % 2) ? w : h); y0++) for (var x0 = 0; x0 < ((r % 2) ? h : w); x0++) all.push([x0, y0]); return all; }
     for (var k = 0; k < (r % 4 + 4) % 4; k++) {                 // quarter turn clockwise: (x, y) -> (h - 1 - y, x), box becomes h x w
       cells = cells.map(function (c) { return [h - 1 - c[1], c[0]]; });
@@ -143,6 +155,17 @@
     });
     return out.map(function (o) { return { x: (pc.gx + o.x) * TILE, y: (pc.gy + o.y) * TILE, w: o.w * TILE, h: o.h * TILE }; });
   }
+  // a cell given in the piece's unrotated box, moved to where it ends up after r quarter turns
+  function rotCell(def, c, r) {
+    var w = def.w, h = def.h;
+    for (var k = 0; k < (r % 4 + 4) % 4; k++) { c = [h - 1 - c[1], c[0]]; var t = w; w = h; h = t; }
+    return c;
+  }
+  // platforms sometimes arrive with one slimed block: which cell (unrotated), or null
+  function randomSlimeCell(type) {
+    var def = PIECES[type]; if (def.kind !== 'solid' || def.cat !== 'platform') return null;
+    var cells = shapeCells(def, 0); return cells[(Math.random() * cells.length) | 0];
+  }
   function dims(def, r) { return (r % 2) ? { w: def.h, h: def.w } : { w: def.w, h: def.h }; }
   function cycleRot(type, r) {
     var rots = PIECES[type].rots || [0, 1, 2, 3];
@@ -150,6 +173,8 @@
     return rots[(i + 1) % rots.length];
   }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  // every kind of moving thing has its own loop time (none a simple multiple of another), so they start together but drift out of step. Copies of the same piece share it.
+  function per(pc, base) { return base; }
   function overlap(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
   function circleHit(cx, cy, r, rc) {
     var nx = Math.max(rc.x, Math.min(cx, rc.x + rc.w)), ny = Math.max(rc.y, Math.min(cy, rc.y + rc.h));
@@ -223,13 +248,13 @@
     var horiz = pc.r % 2 === 0;
     var phase = pc.r >= 2 ? Math.PI : 0;
     if (def.kind === 'mover') {
-      var travel = (horiz ? d.w : d.h) * TILE - 2 * TILE;
-      var off = travel * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / 4 + phase));
+      var nominal = (horiz ? d.w : d.h) * TILE - 2 * TILE, lim = pc.lim == null ? nominal : Math.min(nominal, pc.lim * TILE);     // blocked tracks shorten the swing
+      var off = (pc.r >= 2 ? nominal - lim : 0) + lim * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / per(pc, def.period) + phase));
       return horiz ? { x: x + off, y: y, w: 2 * TILE, h: TILE } : { x: x, y: y + off, w: TILE, h: 2 * TILE };
     }
     if (def.kind === 'railsaw') {
       var tr = (horiz ? d.w : d.h) * TILE - TILE;
-      var o = tr * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / 3.2 + phase));
+      var o = tr * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / per(pc, def.period) + phase));
       return horiz ? { cx: x + TILE / 2 + o, cy: y + TILE / 2, r: 13 } : { cx: x + TILE / 2, cy: y + TILE / 2 + o, r: 13 };
     }
     return null;
@@ -271,14 +296,18 @@
     return { housing: { x: hc * TILE, y: hr * TILE, w: TILE, h: TILE }, head: { x: ec * TILE, y: er * TILE, w: TILE, h: TILE }, v: v };
   }
   function pistonOffset(pc, t) {
-    var tt = (t + (((pc.id || 0) * 0.37) % 1.2)) % 3.2, f;
+    var cyc = per(pc, PIECES.piston.period), tt = (t % cyc) / cyc * 3.2, f;
     if (tt < 1.2) f = 0; else if (tt < 1.5) f = (tt - 1.2) / 0.3; else if (tt < 2.4) f = 1; else f = 1 - (tt - 2.4) / 0.8;
-    return f * 3 * TILE;
+    return f * (pc.lim == null ? 3 : Math.min(3, pc.lim)) * TILE;
   }
-  // orbit ("Ferris wheel"): a 2x1 plate travelling a circle of radius 2 tiles, never tilting
-  function orbitPlate(pc) { return { x: (pc.gx + 2) * TILE, y: (pc.gy + 4) * TILE, w: 2 * TILE, h: TILE }; }
-  var SAWBLOCK_R = 48, SAWBLOCK_SAW_R = 16, SAWBLOCK_T = 2.4;
-  function orbitCentre(pc) { return { x: (pc.gx + 3) * TILE, y: (pc.gy + 2.5) * TILE }; }
+  // orbit ("Ferris wheel"): four 2x1 plates riding a circle of radius 2.5 tiles inside a 7x6 area, never tilting. Only the plates have hitboxes.
+  var ORBIT_R = 2.5;
+  function orbitCentre(pc) { return { x: (pc.gx + 3.5) * TILE, y: (pc.gy + 3) * TILE }; }
+  function orbitPlate(pc, k) {                                  // rest position of plate k (0 = bottom, then clockwise)
+    var a = Math.PI / 2 + (k || 0) * Math.PI / 2, c = orbitCentre(pc), cx = c.x + ORBIT_R * TILE * Math.cos(a), cy = c.y + ORBIT_R * TILE * Math.sin(a);
+    return { x: cx - TILE, y: cy - TILE / 2, w: 2 * TILE, h: TILE };
+  }
+  var SAWBLOCK_R = 48, SAWBLOCK_SAW_R = 16, SAWBLOCK_T = 2.44;
 
   // cells the piece's solid body occupies at t = 0 (the "rest pose"); coats can only be put on these
   function restCells(pc) {
@@ -288,7 +317,7 @@
     if (k === 'spinner') return rectCells(spinnerBar(pc));
     if (k === 'pendulum') return rectCells(pendulumBob(pc));
     if (k === 'piston') return rectCells(pistonGeom(pc).head);
-    if (k === 'orbit') return rectCells(orbitPlate(pc));
+    if (k === 'orbit') return rectCells(orbitPlate(pc, 0));
     return footprintCells(pc);
   }
 
@@ -398,9 +427,32 @@
       else if (def.kind === 'spinner') g.pivot = { x: (mo.gx + d.w / 2) * TILE, y: (mo.gy + d.h / 2) * TILE };
     });
     groups.forEach(function (g) { g.jammed.forEach(function (id) { jammedSet[id] = true; }); });
+    groups.forEach(function (g) { if (g.motor && !g.isStatic) limitTrack(g, real); });
     coats.forEach(function (s) { s.g = grp(s.hostId); groupOf[s.pc.id] = s.g; });
     links.forEach(function (l) { l.g = grp(l.hostId); });
     return { groups: groups, groupOf: groupOf, slimes: slimes, coats: coats, links: links, world: world, jammedSet: jammedSet };
+  }
+
+  // moving platforms and pistons stop at whatever is in their way: how many tiles of their track are really free?
+  function limitTrack(g, real) {
+    var mo = g.motor, kind = PIECES[mo.type].kind;
+    if (kind !== 'mover' && kind !== 'piston') return;
+    var d = dims(PIECES[mo.type], mo.r), nominal, v;
+    if (kind === 'mover') { nominal = (mo.r % 2 ? d.h : d.w) - 2; v = mo.r % 2 ? [0, mo.r === 1 ? 1 : -1] : [mo.r === 0 ? 1 : -1, 0]; }
+    else { nominal = 3; v = PDIR[mo.r]; }
+    var inGroup = {}, ext = {}, mine = [];
+    g.pieces.forEach(function (pc) { inGroup[pc.id] = true; });
+    real.forEach(function (pc) {
+      var cells = inGroup[pc.id] ? (pc.id === mo.id || isMotorKind(PIECES[pc.type].kind) ? shapeCells(PIECES[pc.type], pc.r) : footprintCells({ type: pc.type, gx: 0, gy: 0, r: pc.r })) : shapeCells(PIECES[pc.type], pc.r);
+      cells.forEach(function (c) { var k = cellKey(pc.gx + c[0], pc.gy + c[1]); if (inGroup[pc.id]) mine.push([pc.gx + c[0], pc.gy + c[1]]); else ext[k] = 1; });
+    });
+    FIXED_SOLID.concat(FIXED_RESERVED).forEach(function (b) { for (var r = b.r0; r <= b.r1; r++) for (var c = b.c0; c <= b.c1; c++) ext[cellKey(c, r)] = 1; });
+    var lim = 0;
+    for (var k = 1; k <= nominal; k++) {
+      var ok = mine.every(function (c) { var x = c[0] + v[0] * k, y = c[1] + v[1] * k; return x >= 0 && y >= 0 && x < COLS && y < ROWS && !ext[cellKey(x, y)]; });
+      if (!ok) break; lim = k;
+    }
+    mo.lim = lim;
   }
 
   // Pose of a group at time t: rotate by th about (px,py), then translate by (tx,ty). null = not moving.
@@ -412,18 +464,18 @@
       return { tx: a.x - g.rest.x, ty: a.y - g.rest.y, th: 0, px: 0, py: 0 };
     }
     if (def.kind === 'pendulum') {
-      return { tx: 0, ty: 0, th: def.amp * Math.sin(2 * Math.PI * t / def.period), px: g.pivot.x, py: g.pivot.y };
+      return { tx: 0, ty: 0, th: def.amp * Math.sin(2 * Math.PI * t / per(mo, def.period)), px: g.pivot.x, py: g.pivot.y };
     }
     if (def.kind === 'piston') {
       var v = PDIR[mo.r], off = pistonOffset(mo, t);
       return { tx: v[0] * off, ty: v[1] * off, th: 0, px: 0, py: 0 };
     }
     if (def.kind === 'orbit') {
-      var oc = orbitCentre(mo), ph = Math.PI / 2 + (mo.r >= 2 ? -1 : 1) * 2 * Math.PI * t / def.period, R2 = 2 * TILE;
-      return { tx: R2 * Math.cos(ph), ty: R2 * Math.sin(ph) - R2, th: 0, px: 0, py: 0 };
+      var k0 = (g.orbitK || 0) * Math.PI / 2, ph = Math.PI / 2 + k0 + (mo.r >= 2 ? -1 : 1) * 2 * Math.PI * t / per(mo, def.period), R2 = ORBIT_R * TILE;
+      return { tx: R2 * (Math.cos(ph) - Math.cos(Math.PI / 2 + k0)), ty: R2 * (Math.sin(ph) - Math.sin(Math.PI / 2 + k0)), th: 0, px: 0, py: 0 };
     }
     var dir = mo.r >= 2 ? -1 : 1;
-    return { tx: 0, ty: 0, th: dir * 2 * Math.PI * t / def.period, px: g.pivot.x, py: g.pivot.y };
+    return { tx: 0, ty: 0, th: dir * 2 * Math.PI * t / per(mo, def.period), px: g.pivot.x, py: g.pivot.y };
   }
   function applyPose(pose, x, y) {
     if (!pose) return { x: x, y: y };
@@ -470,7 +522,7 @@
     var layout = buildLayout(pieces);
     this.layout = layout;
     this.t = 0; this.events = []; this.arrows = []; this.finishCount = 0;
-    var solids = [], dyn = [], spikes = [], saws = [], rails = [], turrets = [], pads = [], zones = [];
+    var solids = [], dyn = [], spikes = [], saws = [], rails = [], turrets = [], pads = [], zones = [], ladders = [];
     var crumbles = [], crumbleOf = {}, flames = [], cannons = [], holes = [], dashes = [];
 
     solids.push({ kind: 'solid', x: -TILE * 2, y: -TILE * 40, w: TILE * 2, h: H + TILE * 80 });   // left wall
@@ -495,7 +547,11 @@
         case 'solid': case 'ice': case 'oneway':
           if (def.cells) shapeRects(pc).forEach(function (rc) { body(def.kind, rc); }); else body(def.kind, rect);
           break;
-        case 'conveyor': body('conveyor', rect, { dir: pc.r === 2 ? -1 : 1 }); break;
+        case 'conveyor':
+          if (pc.r % 2) body('conveyor', rect, { dir: pc.r === 1 ? 1 : -1, vert: true, vleft: pc.r === 1 ? -1 : 1 });   // standing up: a loop. Left/right faces run up/down, the top end pushes along `dir`, the bottom end the other way
+          else body('conveyor', rect, { dir: pc.r === 2 ? -1 : 1 });
+          break;
+        case 'ladder': ladders.push({ x: x + 4, y: y, w: w - 8, h: h, g: g }); break;
         case 'mover': body('solid', dynamicPos(pc, 0)); break;
         case 'spinner': body('solid', spinnerBar(pc)); break;
         case 'spikes':
@@ -509,12 +565,12 @@
         case 'sawblock':
           body('solid', rect);
           saws.push({ x: x + w / 2, y: y + h / 2, r: SAWBLOCK_SAW_R, owner: pc.owner, g: g,
-            orb: { R: SAWBLOCK_R, T: SAWBLOCK_T, p0: (pc.r % 2 ? 1 : -1) * Math.PI / 2, dir: pc.r >= 2 ? -1 : 1 } });
+            orb: { R: SAWBLOCK_R, T: per(pc, SAWBLOCK_T), p0: (pc.r % 2 ? 1 : -1) * Math.PI / 2, dir: pc.r >= 2 ? -1 : 1 } });
           break;
         case 'railsaw': rails.push({ pc: pc, owner: pc.owner, g: g }); break;
         case 'turret':
           body('solid', rect);
-          turrets.push({ x: x + TILE / 2, y: y + TILE / 2, dir: pc.r, cd: 1.3 + ((pc.id || 0) % 5) * 0.35, owner: pc.owner, g: g });
+          turrets.push({ x: x + TILE / 2, y: y + TILE / 2, dir: pc.r, cd: 1.3 + ((pc.id || 0) % 5) * 0.35, per: per(pc, 2.16), owner: pc.owner, g: g });
           break;
         case 'bounce': pads.push({ x: x, y: y, w: w, h: h, dir: pc.r, g: g }); break;
         case 'pendulum': body('solid', pendulumBob(pc)); break;      // the rod has no hitbox
@@ -523,7 +579,14 @@
           solids.push({ kind: 'solid', x: pg.housing.x, y: pg.housing.y, w: TILE, h: TILE, owner: pc.owner, g: layout.world });   // housing is bolted down
           body('solid', pg.head);
           break;
-        case 'orbit': body('solid', orbitPlate(pc)); break;
+        case 'orbit':
+          body('solid', orbitPlate(pc, 0));
+          for (var ok = 1; ok < 4; ok++) {                                       // the other three plates; when the wheel really spins each one needs its own phase
+            var og = g;
+            if (g.motor === pc && !g.isStatic) { og = { id: layout.groups.length, pieces: [], hasWorld: false, motor: pc, orbitK: ok, jammed: [], isStatic: false, pivot: null, rest: null, pose: null, prev: null }; layout.groups.push(og); }
+            body('solid', orbitPlate(pc, ok), { g: og });
+          }
+          break;
         case 'crumble':
           var cb = body('solid', rect, { crumble: true, st: 0, tm: 0, off: false, pid: pc.id });
           crumbles.push(cb); crumbleOf[pc.id] = cb;
@@ -550,7 +613,7 @@
 
     this.solids = solids; this.all = solids; this.dyn = dyn; this.spikes = spikes; this.saws = saws;
     this.crumbles = crumbles; this.crumbleOf = crumbleOf; this.flames = flames; this.flameNow = []; this.cannons = cannons; this.holes = holes; this.dashes = dashes;
-    this.rails = rails; this.railNow = []; this.turrets = turrets; this.pads = pads; this.zones = zones;
+    this.ladders = ladders; this.rails = rails; this.railNow = []; this.turrets = turrets; this.pads = pads; this.zones = zones;
     layout.groups.forEach(function (g) { g.pose = poseOf(g, 0); g.prev = g.pose; });
     this._refresh(true);
 
@@ -571,7 +634,7 @@
     function upd(list) {
       for (var k = 0; k < list.length; k++) { var it = list[k]; if (it.g.isStatic && it.o) continue; it.o = makeObb(it, it.g.pose); }
     }
-    upd(this.dyn); upd(this.spikes); upd(this.zones); upd(this.pads); upd(this.dashes);
+    upd(this.dyn); upd(this.spikes); upd(this.zones); upd(this.pads); upd(this.dashes); upd(this.ladders);
     for (i = 0; i < this.saws.length; i++) { var s = this.saws[i], lx = s.x, ly = s.y;
       if (s.orb) { var ph = s.orb.p0 + s.orb.dir * 2 * Math.PI * t / s.orb.T; lx += s.orb.R * Math.cos(ph); ly += s.orb.R * Math.sin(ph); }
       var q = applyPose(s.g.pose, lx, ly); s.cx = q.x; s.cy = q.y; }
@@ -621,7 +684,7 @@
       var tu = this.turrets[i];
       tu.cd -= dt;
       if (tu.cd <= 0) {
-        tu.cd = 2.2;
+        tu.cd = tu.per;
         var ang = (tu.dir * 90 - 90) * Math.PI / 180 + tu.th, dx = Math.cos(ang), dy = Math.sin(ang), sp = 380;
         this.arrows.push({
           x: tu.cx + dx * (TILE / 2 + 8), y: tu.cy + dy * (TILE / 2 + 8),
@@ -764,14 +827,41 @@
   };
   Sim.prototype._probe = function (p, side) {
     var rc = { x: side < 0 ? p.x - 2 : p.x + p.w, y: p.y + 3, w: 2, h: p.h - 6 }, i;
-    for (i = 0; i < this.solids.length; i++) if (!this.solids[i].oneway && !this.solids[i].off && overlap(rc, this.solids[i])) return true;
-    for (i = 0; i < this.dyn.length; i++) if (!this.dyn[i].oneway && !this.dyn[i].off && obbMtv(this.dyn[i].o, rc)) return true;
-    return false;
+    for (i = 0; i < this.solids.length; i++) if (!this.solids[i].oneway && !this.solids[i].off && overlap(rc, this.solids[i])) return this.solids[i];
+    for (i = 0; i < this.dyn.length; i++) if (!this.dyn[i].oneway && !this.dyn[i].off && obbMtv(this.dyn[i].o, rc)) return this.dyn[i];
+    return null;
+  };
+
+  // is the player's head against the underside of a horizontal conveyor?
+  Sim.prototype._probeUp = function (p) {
+    var rc = { x: p.x + 2, y: p.y - 2, w: p.w - 4, h: 2 }, i;
+    for (i = 0; i < this.solids.length; i++) { var b = this.solids[i]; if (b.kind === 'conveyor' && b.dir && !b.off && overlap(rc, b)) return b; }
+    for (i = 0; i < this.dyn.length; i++) { var d = this.dyn[i]; if (d.kind === 'conveyor' && d.dir && !d.off && obbMtv(d.o, rc)) return d; }
+    return null;
+  };
+
+  // shove whoever is right in front of you (close overlap) in the direction you face
+  Sim.prototype._doPush = function (p) {
+    var f = p.face || 1;
+    p.pushCd = PUSH_CD; p.pushAnim = 0.28;
+    var rc = { x: f > 0 ? p.x + p.w * 0.5 : p.x - PUSH_REACH, y: p.y - 4, w: p.w * 0.5 + PUSH_REACH, h: p.h + 8 }, hit = false;
+    for (var i = 0; i < this.players.length; i++) {
+      var q = this.players[i];
+      if (q === p || !q.alive || q.finished || q.cannon) continue;
+      if (!overlap(rc, { x: q.x, y: q.y, w: q.w, h: q.h })) continue;
+      if (((q.x + q.w / 2) - (p.x + p.w / 2)) * f < 0) continue;                // behind you does not count
+      q.vx = f * PUSH_V; q.vy = Math.min(q.vy, -PUSH_POP); q.onGround = false; q.groundObj = null; q.climbing = false; q.jumping = false;
+      q.lockT = Math.max(q.lockT, PUSH_STUN); q.pushedT = PUSH_STUN; q.face = -f;
+      this.ev('push', p, { to: q.id, dir: f, tx: q.x + q.w / 2, ty: q.y + q.h / 2 }); hit = true;
+    }
+    if (!hit) this.ev('whiff', p, { dir: f });
+    p.vx = f * 130; p.lockT = Math.max(p.lockT, 0.1);                           // a little lunge: shoving commits you
   };
 
   Sim.prototype.stepPlayer = function (p, inp, dt) {
     var all = this.all, i, m;
     var ax = inp.ax || 0, jump = !!inp.jump;
+    if (!this.ladders) this.ladders = [];
     if (jump && !p.prevJump) p.jumpBuf = 0.12;
     p.prevJump = jump;
     p.jumpBuf = Math.max(0, p.jumpBuf - dt);
@@ -779,7 +869,7 @@
     p.lockT = Math.max(0, p.lockT - dt);
     p.stickCd = Math.max(0, p.stickCd - dt);
     p.cannonCd = Math.max(0, p.cannonCd - dt);
-    p.dashCd = Math.max(0, p.dashCd - dt);
+    p.dashCd = Math.max(0, p.dashCd - dt); p.dashBleed = Math.max(0, (p.dashBleed || 0) - dt);
     p.noGravT = Math.max(0, p.noGravT - dt);
 
     // inside a cannon barrel: pinned to it until it fires us along its current aim
@@ -828,26 +918,52 @@
     p.slimed = stuck;
     if (stickN) { p.clingN = stickN; p.clingT = 0.12; } else p.clingT = Math.max(0, p.clingT - dt);
 
+    // ladders: grab with JUMP (or the down key) while overlapping one; JUMP climbs, letting go slides down, left/right steps off
+    var lad = null, ay = inp.ay || 0;
+    p.ladderCd = Math.max(0, (p.ladderCd || 0) - dt);
+    for (i = 0; i < this.ladders.length; i++) if (obbMtv(this.ladders[i].o, { x: p.x + 5, y: p.y, w: p.w - 10, h: p.h })) { lad = this.ladders[i]; break; }
+    if (!lad && p.climbing) {                                           // ran out of ladder: off the top is a small hop onto whatever is there, off the bottom is a fall
+      p.climbing = false; p.ladderCd = 0.3;
+      if (p.vy < 0) { p.vy = -330; p.jumping = false; }
+    } else if (lad && !p.climbing && p.ladderCd <= 0 && p.lockT <= 0 && (jump || ay !== 0) && !p.cannon && !p.slimed) {
+      p.climbing = true; p.jumpBuf = 0; p.jumping = false; p.vx = 0; p.vy = 0;
+    }
+    var climbing = false;
+    if (p.climbing && lad) {
+      climbing = true;
+      p.jumpBuf = 0; p.jumping = false; p.coyote = 0;
+      var lcx = lad.o.cx !== undefined ? lad.o.cx : lad.x + lad.w / 2;
+      p.x += (lcx - (p.x + p.w / 2)) * Math.min(1, 14 * dt);
+      if (ax !== 0 && jump) { p.climbing = false; p.ladderCd = 0.35; p.vx = ax * RUN; p.vy = -JUMP * 0.75; p.jumping = true; p.cutV = -230; climbing = false; this.ev('jump', p); }
+      else if (ax !== 0) { p.climbing = false; p.ladderCd = 0.25; p.vx = ax * RUN * 0.7; climbing = false; }
+      else if (p.onGround && !jump && ay <= 0 && p.vy >= 0 && p.climbT > 0.15) { p.climbing = false; p.ladderCd = 0.2; climbing = false; }
+      else { p.climbT = (p.climbT || 0) + dt; p.vy = (jump || ay < 0) ? -CLIMB_UP : ay > 0 ? CLIMB_DOWN : CLIMB_SLIDE; p.vx = 0; }
+    } else { p.climbT = 0; }
+
+    p.pushCd = Math.max(0, (p.pushCd || 0) - dt); p.pushAnim = Math.max(0, (p.pushAnim || 0) - dt); p.pushedT = Math.max(0, (p.pushedT || 0) - dt);
+    if (inp.push && p.pushCd <= 0 && !climbing && !p.cannon && p.lockT <= 0.05) this._doPush(p);
+
     var gobj = p.onGround ? p.groundObj : null;
     if (gobj && gobj.kind === 'conveyor') this._mx(p, gobj.dir * CONV * dt * (gobj.o ? gobj.o.c : 1), all);
+    else if (!p.onGround) { var ub = this._probeUp(p); if (ub) this._mx(p, -ub.dir * CONV * dt * (ub.o ? ub.o.c : 1), all); }   // the underside of a belt runs the other way
     var ice = !!(gobj && gobj.kind === 'ice') || (iceZ && p.onGround);
 
     if (p.onGround) p.coyote = 0.1; else p.coyote = Math.max(0, p.coyote - dt);
     if (p.wall !== 0 && !p.onGround) { p.wallT = 0.1; p.wallDir = p.wall; } else p.wallT = Math.max(0, p.wallT - dt);
 
-    if (p.lockT <= 0) {
+    if (p.lockT <= 0 && !climbing) {
       if (stuck) p.vx = approach(p.vx, ax * RUN * SLIME_RUN, 5000 * dt);          // gloopy
       else if (ax !== 0) {
         var turning = p.vx * ax < -20, over = Math.abs(p.vx) > RUN && p.vx * ax > 0;     // dashes / cannon speed bleed off gently
         var acc = p.onGround ? (ice ? (turning ? ICE_TURN : ICE_ACC) : (turning ? GROUND_TURN : GROUND_ACC))
                              : (turning ? AIR_TURN : AIR_ACC);
-        p.vx = approach(p.vx, ax * RUN, (over ? AIR_DRAG : acc) * dt);
+        p.vx = approach(p.vx, ax * RUN, (over ? (p.dashBleed > 0 ? DASH_BLEED : AIR_DRAG) : acc) * dt);
       }
-      else p.vx = approach(p.vx, 0, (p.onGround ? (ice ? ICE_DRAG : GROUND_DRAG) : AIR_DRAG) * dt);
+      else p.vx = approach(p.vx, 0, (p.onGround ? (ice ? ICE_DRAG : GROUND_DRAG) : (p.dashBleed > 0 && Math.abs(p.vx) > RUN ? DASH_BLEED : AIR_DRAG)) * dt);
     }
     if (ax !== 0) p.face = ax;
 
-    var left = false;
+    var left = climbing;
     if (p.jumpBuf > 0) {
       if (p.onGround || p.coyote > 0) {
         p.vy = -JUMP * (floorStuck ? SLIME_JUMP : 1); p.jumpBuf = 0; p.coyote = 0; p.jumping = true; left = true; p.cutV = -230;
@@ -868,11 +984,14 @@
     }
     if (p.jumping) { var cut = p.cutV || -230; if (!jump && p.vy < cut) p.vy = cut; if (p.vy > 0) p.jumping = false; }
 
-    if (p.noGravT <= 0) p.vy = Math.min(MAXFALL, p.vy + (p.vy > 0 ? FALL_G : G) * dt);   // lighter on the way down: more time to react
+    if (p.noGravT <= 0 && !climbing) p.vy = Math.min(MAXFALL, p.vy + (p.vy > 0 ? FALL_G : G) * dt);   // lighter on the way down: more time to react
     if (stickN && !left) {                                          // cling: no sliding, walk "into" the wall to climb
       var into = ax !== 0 && Math.abs(stickN.x) > 0.5 && ax * stickN.x < 0;
       p.vy = into ? -CLIMB : 0; p.jumping = false;
     } else if (p.wall !== 0 && !p.onGround && p.vy > 0 && ax === p.wall) p.vy = Math.min(p.vy, 80);
+
+    // the side of a standing conveyor drags you along its own direction (in the air, or on the ground when you lean into it)
+    if (p.belt && !left && !climbing && p.vy >= -JUMP * 0.5 && (!p.onGround || ax === p.belt.side)) { p.vy = p.belt.v * CONV; p.jumping = false; }
 
     // black holes drag everything nearby toward their centre (stronger the closer you are)
     var pdx = 0, pdy = 0;
@@ -889,8 +1008,12 @@
     if (p.onGround && p.groundObj && p.groundObj.crumble && p.groundObj.st === 0) { p.groundObj.st = 1; p.groundObj.tm = CRUMBLE_SHAKE; }
     if (stuck && stickG && !stickG.isStatic && !p.carrier) p.carrier = stickG;
 
-    p.wall = 0;
-    if (!p.onGround) { if (this._probe(p, -1)) p.wall = -1; else if (this._probe(p, 1)) p.wall = 1; }
+    p.wall = 0; p.belt = null;
+    var wl = this._probe(p, -1), wr = this._probe(p, 1);
+    if (!p.onGround) { if (wl) p.wall = -1; else if (wr) p.wall = 1; }
+    // a belt is a loop: top runs `dir`, the right end/face runs down for dir>0, the underside runs back, the left end/face runs up
+    if (wl && wl.kind === 'conveyor') p.belt = { v: wl.vert ? -wl.vleft : wl.dir, side: -1 };   // we touch its right face / end
+    else if (wr && wr.kind === 'conveyor') p.belt = { v: wr.vert ? wr.vleft : -wr.dir, side: 1 };  // we touch its left face / end
 
     // bounce pads fire along their current direction (so they spin / ride with their group)
     for (i = 0; i < this.pads.length; i++) {
@@ -910,7 +1033,7 @@
       if (p.dashCd <= 0 && obbMtv(dp.o, p)) {
         var da = (dp.dir * 45 - 90) * Math.PI / 180 + (dp.g.pose ? dp.g.pose.th : 0);
         p.vx = Math.cos(da) * DASH_SPEED; p.vy = Math.sin(da) * DASH_SPEED;
-        p.lockT = DASH_LOCK; p.noGravT = DASH_LOCK; p.dashCd = DASH_CD; p.jumping = false; p.coyote = 0; p.onGround = false; p.stickCd = 0.25;
+        p.lockT = DASH_LOCK; p.noGravT = DASH_LOCK; p.dashCd = DASH_CD; p.dashBleed = DASH_BLEED_T; p.jumping = false; p.coyote = 0; p.onGround = false; p.stickCd = 0.25;
         if (Math.abs(p.vx) > 1) p.face = p.vx > 0 ? 1 : -1;
         this.ev('dash', p, { ang: da });
       }
@@ -964,7 +1087,9 @@
     var n = players.length, res = {};
     var fin = players.filter(function (p) { return p.finished; }).sort(function (a, b) { return a.finishOrder - b.finishOrder; });
     players.forEach(function (p) { res[p.id] = { finish: 0, speed: 0, solo: 0, trap: 0, total: 0, finished: p.finished }; });
-    var everyone = n > 1 && fin.length === n;
+    // reaching the goal only pays when somebody actually died (fell, got hit, gave up or dropped out); a clean sweep scores nothing. One-player tests always score.
+    var someoneDied = players.some(function (p) { return !p.alive && !p.finished; });
+    var everyone = n > 1 && !someoneDied;
     if (!everyone) {
       fin.forEach(function (p, i) { res[p.id].finish = 10; res[p.id].speed = [5, 3, 1][i] || 0; });
       if (n > 1 && fin.length === 1) res[fin[0].id].solo = 10;
@@ -988,8 +1113,8 @@
     isCoat: isCoat, isBomb: isBomb, isMotorKind: isMotorKind, detonate: detonate,
     pendulumBob: pendulumBob, pendulumPivot: pendulumPivot, pistonGeom: pistonGeom, pistonOffset: pistonOffset,
     orbitPlate: orbitPlate, orbitCentre: orbitCentre, PDIR: PDIR, HOLE_R: HOLE_R, FLAME_LEN: FLAME_LEN,
-    CRUMBLE_SHAKE: CRUMBLE_SHAKE, DASH_SPEED: DASH_SPEED, FLAME_CYCLE: FLAME_CYCLE, FLAME_OFF: FLAME_OFF, FLAME_WARN: FLAME_WARN,
-    poseOf: poseOf, applyPose: applyPose, unapplyPose: unapplyPose, obbMtv: obbMtv,
+    CRUMBLE_SHAKE: CRUMBLE_SHAKE, DASH_SPEED: DASH_SPEED, DASH_LOCK: DASH_LOCK, DASH_CD: DASH_CD, DASH_BLEED: DASH_BLEED, FLAME_CYCLE: FLAME_CYCLE, FLAME_OFF: FLAME_OFF, FLAME_WARN: FLAME_WARN,
+    PUSH_V: PUSH_V, PUSH_CD: PUSH_CD, PUSH_REACH: PUSH_REACH, rotCell: rotCell, randomSlimeCell: randomSlimeCell, per: per, ORBIT_R: ORBIT_R, poseOf: poseOf, applyPose: applyPose, unapplyPose: unapplyPose, obbMtv: obbMtv,
     Sim: Sim, scoreRound: scoreRound, clamp: clamp
   };
   root.UCH = root.UCH || {};

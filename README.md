@@ -25,7 +25,7 @@ PeerJS's free cloud server is used only to introduce the devices, so the desktop
 ## How a round plays
 
 1. **Pick**: a shared pool of random pieces appears (players + 2). Tap one on your phone, first come first served. Unpicked players get a random leftover.
-2. **Place**: everyone places at once. Drag on the phone pad to move your cursor/ghost piece on the big screen, **ROTATE** to turn it, **PLACE** to drop it. Red means the spot is blocked. Spawn and goal areas are protected.
+2. **Place**: everyone places at once. Drag on the phone pad to move your cursor/ghost piece on the big screen, **ROTATE** to turn it, **PLACE** to drop it. Red means the spot is blocked. Spawn and goal areas are protected (4x4 around the spawn, the flag zone plus one tile of approach at the goal).
 3. **Run**: 3-2-1, then everybody races from START to the flag. Left/right pad on the left of the phone, JUMP on the right. Hold jump for a higher jump, and wall-slide/wall-jump on vertical surfaces. After the first finisher, a 10 second clock starts.
 4. **Score**:
    - Finish: **+10**. Speed bonus: **+5 / +3 / +1** for 1st / 2nd / 3rd.
@@ -57,8 +57,8 @@ Pieces stack up round after round, so the course keeps getting weirder.
   Glued to a spinner it sweeps. Rotate it to aim.
 - **Cannon** (2x2, not solid): run into its middle and you are held for 0.55s, then fired along its current aim at speed. It aims in 8 directions like the Dash Panel.
   Glued to a spinner it fires in every direction.
-- **Dash Panel** (1x1, not solid, so it floats in mid-air or sits against a wall): touching it shoves you along its arrow at 780 px/s
-  for 0.2s with gravity paused. Rotate through 8 directions (45 degree steps). Glued to a spinner, its aim rotates too.
+- **Dash Panel** (1x1, not solid, so it floats in mid-air or sits against a wall): touching it shoves you along its arrow at 700 px/s
+  for 0.17s with gravity paused (0.4s cooldown). Its extra speed fades faster than a cannon's (`DASH_BLEED`). Rotate through 8 directions (45 degree steps). Glued to a spinner, its aim rotates too.
 - **Black Hole** pulls you in (radius 5 tiles, stronger closer) and kills at its centre. You can walk away from the rim.
   Placing preview shows the pull radius as a dashed ring.
 - **Bombs** go off the moment they are placed, during the building phase, and are used up. The dashed circle is the blast radius
@@ -192,3 +192,28 @@ iOS Safari ignores `user-scalable=no`, so `touchguard.js` blocks pinch and doubl
 - **Hiding a piece:** add its id to `HIDDEN_FROM_POOL` at the top of `sim.js` (currently both pendulums). It never shows up in a pool, but the piece still exists, so old tests, debug tools and saved layouts keep working. Remove the id to bring it back.
 - **Shaped platforms** (`bar4`, `tee`, `zig`, `zag`, `hook`, `hookr`): plain platforms made of 4 squares in different layouts. A piece with a `cells` list occupies only those squares inside its bounding box, rotation turns the squares, other pieces can use the empty notches, and bombs and coats only see the real squares. Physically each one is a few merged rectangles so you can walk across a flat top without snagging.
 - **Nested pool:** they are tagged `group: 'shape'` and are *not* in the main pool one by one. The pool gets a single "shaped platform" slot, which counts like any other piece, and that slot turns into a random shape (never the same shape twice in a pool while there are others left). On average about 0.45 shaped platforms show up per pool, at most one in the pool sizes I tested, and the slot also counts as a safe platform for the kinder pools after give-ups. To add a shape, add an entry with `group: 'shape'` and a `cells` list.
+
+## Network feel (phone controllers)
+- The controller opens an **unordered JSON data channel**, so one late packet never holds up the ones behind it.
+- Movement is sent on change **and repeated every ~50 ms while held** (plus ~400 ms after release), each with a sequence number. The host ignores anything older than the newest one, so a dropped or late packet heals by itself and never rewinds or teleports the character (inputs only ever change what happens next).
+- A jump tap shorter than one sim step still counts (`jumpPulse`). The host also lets go of a held input if a phone goes silent for 1.2 s.
+- Each phone shows a small badge with its round-trip time and route (`local`, `direct` or `relay`). The host shows the same next to each phone in the lobby. Green is under 60 ms, yellow under 120 ms, red is slower or relayed. Use it to tell wifi problems from casting delay.
+
+## Placing and picking (TV readability)
+- Cursors are big with a white outline and a pulsing halo. Each ghost piece has a name pill, a thick white-and-colour outline, a pulsing frame, and a dotted line back to its cursor when they are far apart.
+- The pick list on phones never reorders: a taken piece stays in its slot, greyed out and disabled, with "Taken by NAME". Updates happen in place, so a tap can't land on a card that just moved.
+- Slime, Ice and Spike coats are drawn as dashed yellow cards tagged "Goes ON a block", with a bobbing arrow dropping onto a dimmed block. While placing one, every block that can take it pulses white.
+- Placing: at 6 s left the phone buzzes and PLACE pulses, and the host shows "Auto-places in N" (or "Not on a valid spot!") on each ghost. At zero, any piece sitting on a valid spot is placed there (`autoPlaceAll`). Pieces on invalid spots are discarded as before.
+
+## Gameplay changes (v1.0.10)
+- **Ferris Wheel**: four 2x1 platforms on a circle inside a 7x6 area (only the platforms are solid). Rotating the piece before placing flips the spin direction.
+- **Conveyor** rotates four ways. Standing up (1x4), its left and right faces run opposite ways and carry you up or down (in the air, or on the ground when you lean into it). A belt is a loop: the top runs one way, the underside the other, and the two short ends run up and down (on a flat belt the left end carries you up and the right end down when its top runs right; on a standing belt the top end pushes along and the bottom end back).
+- **Ladder** (1x3, helper): hold JUMP (or the up/down keys) near it to grab, JUMP climbs, letting go slides down slowly, left/right steps off (JUMP + direction jumps off). Reaching the top pops you out.
+- **Moving platform, piston, rail saw** only reserve the cells they occupy at rest, so you can build inside their path. Platform and piston stop at whatever is in the way (the swing shortens to the free tiles, `pc.lim`); the saw cuts through everything.
+- **Loop times**: every kind of moving or firing hazard has its own loop time (movers, saws, spinners, pendulums, wheel, piston, flame cycle, crossbow cadence), none a simple multiple of another (checked by `test-play2.js`). Copies of the same piece share it. Everything starts in sync and falls out of step as the round goes on.
+- **Scoring**: reaching the goal only pays when someone actually died (fell, was hit, gave up or dropped). If everyone makes it, or the rest are just slow, nobody scores. One-player tests still score. The sole-finisher bonus is unchanged.
+- The crossbow bolt flying through the air is larger and uses the crossbow's own palette (wooden shaft, steel head, red fletching, dark outline).
+
+## Push and slimed platforms (v1.0.13)
+- **Push**: shove whoever is right in front of you (within ~20 px, the way you face). They fly away from you with a small hop and lose control for 0.3 s. 0.9 s cooldown (a miss costs the same). Phone: PUSH button above GIVE UP. Keyboard: X or Shift. Gamepad: Square or Circle during the run. Shoving gives no points by itself.
+- **Slimed platforms**: about 22% of platforms (planks, blocks and shaped platforms) arrive with one random block already slimed (`SLIME_CHANCE` in host.js). The slime shows on the pick card, on the phone, and on the ghost while you place it (the mark turns with the piece). When placed, it becomes a normal slime blob on that cell, so it sticks to players and glues neighbours like any other slime.

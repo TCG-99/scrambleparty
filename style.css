@@ -127,3 +127,23 @@ body.landing { overflow: auto; }
 #landing .lcode { width: 100%; box-sizing: border-box; font-size: 44px; font-weight: bold; letter-spacing: 12px; text-align: center; text-transform: uppercase; padding: 12px 0 12px 12px;
   border-radius: 14px; border: 2px solid #39406a; background: #111633; color: #f2c94c; }
 html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+
+#bar .net { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #262e57; color: #9fb0ea; }
+#bar .net:empty { display: none; }
+#bar .net.ok { color: #7be0a0; } #bar .net.mid { color: #f2c94c; } #bar .net.bad { color: #ff8a80; }
+
+/* pick list: taken pieces stay in place, greyed out */
+.card.gone { opacity: .4; filter: grayscale(.8); pointer-events: none; }
+.card .takenTag { font-style: normal; font-size: 11px; font-weight: 700; min-height: 0; }
+.card.gone .takenTag { min-height: 14px; }
+.card { position: relative; }
+/* coats: must go ON a block, so they look different from placeable blocks */
+.card.coat { border-style: dashed; border-color: #ffd24a; background: repeating-linear-gradient(135deg, #1c2347 0 10px, #232b55 10px 20px); }
+.card .onblock { font-style: normal; font-size: 12px; font-weight: 800; background: #ffd24a; color: #2a2208; border-radius: 8px; padding: 1px 8px; }
+/* PLACE: pulse in the last seconds */
+#plc.urgent { animation: urgentpulse .5s infinite alternate; }
+@keyframes urgentpulse { from { transform: scale(1); box-shadow: 0 0 0 0 rgba(142,240,184,.8); } to { transform: scale(1.06); box-shadow: 0 0 0 14px rgba(142,240,184,0); } }
+
+/* push button */
+.psh { width: 70px; height: 70px; flex: none; border-radius: 50%; border: 3px solid #ffd24a; background: #2b2410; color: #ffd24a; font: bold 13px sans-serif; touch-action: none; }
+.psh.on { background: #ffd24a; color: #2a2208; transform: scale(.94); }

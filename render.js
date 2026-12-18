@@ -16,6 +16,13 @@
     var g = o && o.layout ? o.layout.groupOf[pc.id] : null;
     return g ? U.poseOf(g, o.poseT != null ? o.poseT : t) : null;
   }
+  // the four plates of a Ferris wheel: where each one is right now (translation from its own rest spot)
+  function orbitOffsets(o, pc, t) {
+    var g = o && o.layout ? o.layout.groupOf[pc.id] : null, tt = o && o.poseT != null ? o.poseT : t, out = [], k;
+    var spinning = g && g.motor === pc && !g.isStatic;
+    for (k = 0; k < 4; k++) out.push(spinning ? U.poseOf({ motor: pc, isStatic: false, orbitK: k }, tt) : (g ? U.poseOf(g, tt) : { tx: 0, ty: 0 }));
+    return out;
+  }
   function applyCtx(ctx, pose) {
     if (!pose) return;
     ctx.translate(pose.tx, pose.ty);
@@ -162,13 +169,16 @@
       ctx.fillStyle = '#e0a93b'; ctx.fillRect(pg.housing.x + 6, pg.housing.y + 6, TILE - 12, TILE - 12);
       lockX = hx; lockY = hy;
     } else if (def.kind === 'orbit') {
-      var oc = U.orbitCentre(pc), ops = poseFor(o, pc, t), px2 = oc.x, py2 = oc.y;
+      var oc = U.orbitCentre(pc), oo = orbitOffsets(o, pc, t), px2 = oc.x, py2 = oc.y, gp0 = o && o.layout ? o.layout.groupOf[pc.id] : null, hubP = gp0 && !(gp0.motor === pc && !gp0.isStatic) ? poseFor(o, pc, t) : null;
+      if (hubP) { px2 += hubP.tx; py2 += hubP.ty; }
       ctx.strokeStyle = 'rgba(255,255,255,.16)'; ctx.setLineDash([5, 6]); ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(oc.x, oc.y, 2 * TILE, 0, 7); ctx.stroke(); ctx.setLineDash([]);
-      var plt = U.orbitPlate(pc), pcx = plt.x + plt.w / 2 + (ops ? ops.tx : 0), pcy = plt.y + plt.h / 2 + (ops ? ops.ty : 0);
+      ctx.beginPath(); ctx.arc(px2, py2, U.ORBIT_R * TILE, 0, 7); ctx.stroke(); ctx.setLineDash([]);
       ctx.strokeStyle = '#6d7a99'; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.moveTo(px2, py2); ctx.lineTo(pcx, pcy); ctx.stroke();
-      ctx.fillStyle = '#3b4258'; ctx.beginPath(); ctx.arc(px2, py2, 12, 0, 7); ctx.fill();
+      for (var sk = 0; sk < 4; sk++) {                                              // one spoke per plate
+        var pk = U.orbitPlate(pc, sk);
+        ctx.beginPath(); ctx.moveTo(px2, py2); ctx.lineTo(pk.x + pk.w / 2 + oo[sk].tx, pk.y + pk.h / 2 + oo[sk].ty); ctx.stroke();
+      }
+      ctx.fillStyle = '#3b4258'; ctx.beginPath(); ctx.arc(px2, py2, 13, 0, 7); ctx.fill();
       ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(px2, py2, 5, 0, 7); ctx.fill();
     } else if (def.kind === 'bomb' && !o.noRing) {
       var bcx = x + w / 2, bcy = y + h / 2, rad = def.radius * TILE;
@@ -182,8 +192,11 @@
       var ka = (pc.r * 45 - 90) * Math.PI / 180, kx = x + w / 2, ky = y + h / 2;                 // aim preview while building
       ctx.strokeStyle = 'rgba(255,230,120,.55)'; ctx.setLineDash([4, 6]); ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(kx + Math.cos(ka) * 36, ky + Math.sin(ka) * 36); ctx.lineTo(kx + Math.cos(ka) * 130, ky + Math.sin(ka) * 130); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(255,230,120,.7)'; ctx.beginPath();
-      ctx.moveTo(kx + Math.cos(ka) * 144, ky + Math.sin(ka) * 144); ctx.lineTo(kx + Math.cos(ka + 2.6) * 130, ky + Math.sin(ka + 2.6) * 130); ctx.lineTo(kx + Math.cos(ka - 2.6) * 130, ky + Math.sin(ka - 2.6) * 130); ctx.closePath(); ctx.fill();
+      var ax1 = Math.cos(ka), ay1 = Math.sin(ka), tipD = 142, baseD = 128;               // small arrowhead at the end of the aim line
+      ctx.fillStyle = 'rgba(255,230,120,.6)'; ctx.beginPath();
+      ctx.moveTo(kx + ax1 * tipD, ky + ay1 * tipD);
+      ctx.lineTo(kx + ax1 * baseD - ay1 * 7, ky + ay1 * baseD + ax1 * 7); ctx.lineTo(kx + ax1 * baseD + ay1 * 7, ky + ay1 * baseD - ax1 * 7);
+      ctx.closePath(); ctx.fill();
     } else if (def.kind === 'flame' && !o.sim && !o.noRing) {
       var fa = (pc.r * 90 - 90) * Math.PI / 180;                                         // range preview while building
       ctx.strokeStyle = 'rgba(255,150,60,.5)'; ctx.setLineDash([4, 6]); ctx.lineWidth = 3;
@@ -233,7 +246,11 @@
         for (i = 0; i < d.w; i++) { ctx.beginPath(); ctx.moveTo(x + i * TILE + 8, y + 26); ctx.lineTo(x + i * TILE + 20, y + 14); ctx.stroke(); }
         break;
       case 'conveyor':                                                     // belt with tread slats, moving chevrons and turning end rollers
-        var dir = pc.r === 2 ? -1 : 1, ph = t * dir;
+        var dir = (pc.r === 2 || pc.r === 3) ? -1 : 1, ph = t * dir, cvert = pc.r % 2 === 1, sx0 = x, sy0 = y, sw0 = w, sh0 = h, sd0 = d;
+        if (cvert) {                                                       // standing up: draw it lying down and turn the canvas, so the left and right faces run opposite ways
+          ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(Math.PI / 2);
+          x = -h / 2; y = -w / 2; w = h; h = sw0; d = { w: sh0 / TILE, h: 1 };
+        }
         ctx.fillStyle = '#2a2f3f'; rr(ctx, x, y + 2, w, h - 4, 9); ctx.fill();            // frame
         ctx.fillStyle = '#3c4259'; rr(ctx, x + 6, y + 4, w - 12, h - 8, 5); ctx.fill();   // belt
         ctx.save(); ctx.beginPath(); rr(ctx, x + 6, y + 4, w - 12, h - 8, 5); ctx.clip();
@@ -256,6 +273,14 @@
           for (var sp = 0; sp < 3; sp++) { var an = ph * 5 + sp * Math.PI * 2 / 3; ctx.beginPath(); ctx.moveTo(rx, y + 16); ctx.lineTo(rx + Math.cos(an) * 8, y + 16 + Math.sin(an) * 8); ctx.stroke(); }
           ctx.fillStyle = '#1e2230'; ctx.beginPath(); ctx.arc(rx, y + 16, 2.5, 0, 7); ctx.fill();
         });
+        if (cvert) { ctx.restore(); x = sx0; y = sy0; w = sw0; h = sh0; d = sd0; }
+        break;
+      case 'ladder':                                                       // wooden ladder: two rails and rungs, with a darker back so it reads as "not solid"
+        ctx.fillStyle = 'rgba(40,28,14,.45)'; ctx.fillRect(x + 7, y, w - 14, h);
+        ctx.fillStyle = '#b07a3e'; ctx.fillRect(x + 6, y, 5, h); ctx.fillRect(x + w - 11, y, 5, h);
+        ctx.fillStyle = '#d9a35f'; ctx.fillRect(x + 6, y, 2, h); ctx.fillRect(x + w - 11, y, 2, h);
+        ctx.fillStyle = '#8a5a28';
+        for (i = 0; i < d.h * 2; i++) { var ry2 = y + 8 + i * 16; ctx.fillRect(x + 8, ry2, w - 16, 5); ctx.fillStyle = '#c28c4a'; ctx.fillRect(x + 8, ry2, w - 16, 2); ctx.fillStyle = '#8a5a28'; }
         break;
       case 'mover':
         var horiz2 = pc.r % 2 === 0, q = U.dynamicPos(pc, 0);          // rest pose; the group pose slides it
@@ -351,10 +376,14 @@
         dotX = hd.x + 6; dotY = hd.y + 6;
         break;
       case 'orbit':
-        var pl2 = U.orbitPlate(pc);
-        ctx.fillStyle = '#4c7bd1'; rr(ctx, pl2.x, pl2.y, pl2.w, pl2.h, 5); ctx.fill();
-        ctx.fillStyle = '#82a8f0'; ctx.fillRect(pl2.x + 2, pl2.y + 2, pl2.w - 4, 5);
-        ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.arc(pl2.x + 10, pl2.y + 20, 3, 0, 7); ctx.arc(pl2.x + pl2.w - 10, pl2.y + 20, 3, 0, 7); ctx.fill();
+        var ooff = orbitOffsets(o, pc, t);
+        for (var pk2 = 0; pk2 < 4; pk2++) {                                         // plate 0 is drawn in the group's own frame, the others relative to it
+          var pl2 = U.orbitPlate(pc, pk2), rx = pk2 ? ooff[pk2].tx - ooff[0].tx : 0, ry = pk2 ? ooff[pk2].ty - ooff[0].ty : 0;
+          ctx.fillStyle = '#4c7bd1'; rr(ctx, pl2.x + rx, pl2.y + ry, pl2.w, pl2.h, 5); ctx.fill();
+          ctx.fillStyle = '#82a8f0'; ctx.fillRect(pl2.x + rx + 2, pl2.y + ry + 2, pl2.w - 4, 5);
+          ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.arc(pl2.x + rx + 10, pl2.y + ry + 20, 3, 0, 7); ctx.arc(pl2.x + rx + pl2.w - 10, pl2.y + ry + 20, 3, 0, 7); ctx.fill();
+        }
+        pl2 = U.orbitPlate(pc, 0);
         dotX = pl2.x + 6; dotY = pl2.y + 6; lockX = pl2.x + pl2.w / 2; lockY = pl2.y + pl2.h / 2;
         break;
       case 'crumble':
@@ -436,6 +465,10 @@
         dotX = bb - br + 2; dotY = bcy2 - br + 2;
         break;
     }
+    if (pc.slime && !o.noSlime) {                                       // a pre-slimed block: drawn as the real slime blob on that cell, so the preview matches what you get
+      var sc = U.rotCell(def, pc.slime, pc.r);
+      drawPiece(ctx, { type: 'slime', gx: pc.gx + sc[0], gy: pc.gy + sc[1], r: 0 }, t, { noRing: true, noDot: true, noSlime: true });
+    }
     if (pc.color && !o.noDot && def.kind !== 'coat') {
       ctx.fillStyle = pc.color; ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(dotX, dotY, 4, 0, 7); ctx.fill(); ctx.stroke();
@@ -446,20 +479,29 @@
   }
 
   // draw a piece scaled to fit a box (cards, controller icons)
-  function drawPieceFit(ctx, type, bx, by, bw, bh, color) {
+  function drawPieceFit(ctx, type, bx, by, bw, bh, color, slime) {
     var def = PIECES[type], pcs, pw, ph;
     if (def.kind === 'coat') {           // show a coat sitting on a plank so it reads as a coating
-      pcs = [{ type: 'plank5', gx: 0, gy: 0, r: 0 }, { type: type, gx: def.w === 1 ? 2 : 1, gy: 0, r: 0, color: color }];
-      pw = 5 * TILE; ph = TILE;
+      pcs = [{ type: 'plank5', gx: 0, gy: 0, r: 0, dim: true }, { type: type, gx: def.w === 1 ? 2 : 1, gy: 0, r: 0, color: color }];
+      pw = 5 * TILE; ph = TILE * 2.1;                                   // room above for the "drop ON the block" arrow
     } else {
       var d = U.dims(def, 0); pw = d.w * TILE; ph = d.h * TILE;
-      pcs = [{ type: type, gx: 0, gy: 0, r: 0, color: color }];
+      pcs = [{ type: type, gx: 0, gy: 0, r: 0, color: color, slime: slime || null }];
     }
     var s = Math.min((bw - 12) / pw, (bh - 12) / ph, 1.6);
     ctx.save();
     ctx.translate(bx + bw / 2 - pw * s / 2, by + bh / 2 - ph * s / 2);
     ctx.scale(s, s);
-    pcs.forEach(function (pc) { drawPiece(ctx, pc, 0.4, { noRing: true }); });
+    if (def.kind === 'coat') {
+      var cc = { slime: '#58dc46', ice: '#9fe3ff', spike: '#ff6a74' }[def.coat] || '#fff', ax = (def.w === 1 ? 2.5 : 2.5) * TILE, bob = Math.sin(Date.now() / 260) * 4;
+      ctx.save(); ctx.translate(0, TILE * 1.1);
+      ctx.globalAlpha = 0.5; drawPiece(ctx, pcs[0], 0.4, { noRing: true, noDot: true }); ctx.globalAlpha = 1;   // the block it must land on, dimmed
+      drawPiece(ctx, pcs[1], 0.4, { noRing: true });
+      ctx.restore();
+      ctx.fillStyle = cc; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 3; ctx.lineJoin = 'round';        // big arrow pointing down onto the block
+      ctx.beginPath(); ctx.moveTo(ax - 7, 2 + bob); ctx.lineTo(ax + 7, 2 + bob); ctx.lineTo(ax + 7, 20 + bob); ctx.lineTo(ax + 16, 20 + bob); ctx.lineTo(ax, 40 + bob); ctx.lineTo(ax - 16, 20 + bob); ctx.lineTo(ax - 7, 20 + bob); ctx.closePath();
+      ctx.stroke(); ctx.fill();
+    } else pcs.forEach(function (pc) { drawPiece(ctx, pc, 0.4, { noRing: true }); });
     ctx.restore();
   }
 
@@ -627,6 +669,11 @@
     if (p.slimed) {                                   // goo drips
       ctx.fillStyle = 'rgba(80,215,60,.9)'; ctx.beginPath(); ctx.arc(x + 5, y + p.h + 2, 2.6, 0, 7); ctx.arc(x + p.w - 5, y + p.h + 4, 2.2, 0, 7); ctx.fill();
     }
+    if (p.pushAnim > 0) {                                // shove: two arcs sweeping out in front
+      var pf = p.face >= 0 ? 1 : -1, pk = 1 - p.pushAnim / 0.28, px0 = x + p.w / 2 + pf * (p.w / 2 + 2);
+      ctx.strokeStyle = 'rgba(255,224,138,' + (0.9 * (1 - pk)).toFixed(2) + ')'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      for (var pa = 0; pa < 2; pa++) { ctx.beginPath(); ctx.arc(px0 - pf * 6, y + p.h / 2, 8 + pk * 14 + pa * 7, pf > 0 ? -0.9 : Math.PI - 0.9 + 0.0, pf > 0 ? 0.9 : Math.PI + 0.9); ctx.stroke(); }
+    }
     if (name && o.label !== false) {
       ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
       var ny = y - (o.skin ? 16 : 5);
@@ -637,10 +684,15 @@
   }
 
   // arrows can fly at any angle now (a.ang = direction of travel in radians)
-  function drawArrow(ctx, a) {
-    ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(a.ang);
-    ctx.fillStyle = '#c9a36b'; ctx.fillRect(-9, -2, 14, 4);
-    ctx.fillStyle = '#e8505b'; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(3, -5); ctx.lineTo(3, 5); ctx.fill();
+  function drawArrow(ctx, a) {                                    // the crossbow's own bolt, bigger: wooden shaft, steel head, red fletching, dark outline so it shows on any background
+    ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(a.ang); ctx.lineJoin = 'round';
+    ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.beginPath(); ctx.ellipse(-6, 0, 22, 7, 0, 0, 7); ctx.fill();           // soft glow
+    ctx.strokeStyle = '#2a1f10'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-20, 0); ctx.lineTo(8, 0); ctx.stroke();
+    ctx.strokeStyle = '#e0cc9a'; ctx.lineWidth = 3.4; ctx.beginPath(); ctx.moveTo(-20, 0); ctx.lineTo(8, 0); ctx.stroke(); ctx.lineCap = 'butt';
+    ctx.fillStyle = '#e8505b'; ctx.strokeStyle = '#2a1f10'; ctx.lineWidth = 1.5;                                    // fletching
+    [[-1], [1]].forEach(function (sg) { ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-22, sg[0] * 7); ctx.lineTo(-24, sg[0] * 7); ctx.lineTo(-20, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); });
+    ctx.fillStyle = '#e8eef9'; ctx.strokeStyle = '#2a1f10'; ctx.lineWidth = 2;                                      // steel head
+    ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(6, -7); ctx.lineTo(6, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
   }
 
@@ -679,10 +731,10 @@
   }
 
   // small icon for phone pick buttons
-  function pieceIcon(canvas, type) {
+  function pieceIcon(canvas, type, slime) {
     var c = canvas.getContext('2d');
     c.clearRect(0, 0, canvas.width, canvas.height);
-    drawPieceFit(c, type, 0, 0, canvas.width, canvas.height, null);
+    drawPieceFit(c, type, 0, 0, canvas.width, canvas.height, null, slime);
   }
 
   window.UCH.R = {

@@ -16,7 +16,7 @@
   var players = [], byId = {}, byKey = {}, nextId = 1, uid = 0;
   var phase = 'lobby', phaseT = 0, round = 0, target = 50;
   var pieces = [], occ = U.makeOcc([]), layout = U.buildLayout([]);
-  var pool = [], pickDone = null, placeDone = null;
+  var pool = [], pickDone = null, placeDone = null, placeWarned = false;
   var sim = new U.Sim();
   var runState = 'count', runT = 0, runTime = 0, finishCd = null, endT = 0, acc = 0, lastResult = null;
   var particles = [], toasts = [], buttons = [], shake = 0, clock = 0, winner = null;
@@ -93,7 +93,7 @@
         if (p.conn && p.conn !== conn) { try { p.conn.close(); } catch (e) { /* ignore */ } }
         p.conn = conn; p.connected = true; if (nm) p.name = uniqueName(nm, p);
       } else p = addPlayer(m.key, nm, conn);
-      p.lastSeen = Date.now();
+      p.lastSeen = Date.now(); p.inSeq = 0; p.jumpPulse = false;       // a fresh controller starts counting from 1 again
       welcome(p);
       sendPhase(p);
       return p;
@@ -101,11 +101,16 @@
     if (!pl) return pl;
     pl.lastSeen = Date.now();
     switch (m.t) {
-      case 'ping': break;
+      case 'push': pl.pushPulse = true; break;
+      case 'ping': pl.rtt = +m.rtt || 0; pl.route = m.route || ''; if (m.ts) send(pl, { t: 'pong', ts: m.ts }); break;
       case 'rename': var rn = cleanName(m.name); if (rn) { pl.name = uniqueName(rn, pl); welcome(pl); } break;
-      case 'in': pl.input = { ax: m.ax | 0, jump: !!m.j }; break;
+      case 'in':
+        if (m.q && pl.inSeq && m.q <= pl.inSeq && pl.inSeq - m.q < 100000) break;     // older than what we already have: ignore (late or duplicate packet)
+        if (m.q) pl.inSeq = m.q;
+        if (m.j && !pl.input.jump) pl.jumpPulse = true;                                // a tap shorter than one sim step still counts as a press
+        pl.input = { ax: clampN(m.ax) | 0, jump: !!m.j }; pl.inAt = Date.now(); break;
       case 'giveup': pl.giveHeld = !!m.on; if (!m.on) pl.giveT = 0; break;
-      case 'stick': pl.stick = { x: clampN(m.x), y: clampN(m.y) }; break;
+      case 'stick': if (m.q && pl.inSeq && m.q < pl.inSeq) break; pl.stick = { x: clampN(m.x), y: clampN(m.y) }; break;
       case 'rot': doRotate(pl); break;
       case 'place': doPlace(pl); break;
       case 'pick': doPick(pl, m.oid); break;
@@ -125,10 +130,10 @@
   function phaseMsg(p) {
     var base = { t: 'phase', phase: phase, active: !!p.active, round: round, target: target };
     if (phase === 'pick') {
-      base.offers = pool.filter(function (o) { return !o.by; }).map(function (o) { return { oid: o.oid, type: o.type }; });
+      base.offers = remainingOffers();
       base.mine = p.pickedOid ? p.piece.type : null; base.dur = phaseT;
     } else if (phase === 'place') {
-      base.piece = p.piece ? { type: p.piece.type } : null; base.placed = p.placed;
+      base.piece = p.piece ? { type: p.piece.type, slime: p.piece.slime || null } : null; base.placed = p.placed; base.warn = placeWarned && !p.placed;
     } else if (phase === 'score') {
       base.delta = p.delta; base.score = p.score; base.rank = rankOf(p);
     } else if (phase === 'gameover') {
@@ -175,6 +180,7 @@
   // gets more plain "safe" platforms, and bombs become likelier (and bigger) so the mess can be cleared.
   var SAFE_PLATFORMS = ['plank3', 'plank5', 'block2', 'oneway', '*shape'];
   var SHAPE_SLOT = '*shape';             // one pool slot that turns into a random multi-cell platform (the nested pool)
+  var SLIME_CHANCE = 0.22;                                               // share of platforms that arrive with one slimed block
   function buildPool(n, gave) {
     gave = Math.max(0, gave | 0);
     var extra = Math.min(gave, 2), base = n;
@@ -200,21 +206,22 @@
     }
     var bag = shuffle(shapes.slice());                                   // resolve each shaped-platform slot, avoiding repeats while we can
     picks = picks.map(function (t) { if (t !== SHAPE_SLOT) return t; if (!bag.length) bag = shuffle(shapes.slice()); return bag.pop(); });
-    return shuffle(picks).map(function (t, i) { return { oid: i + 1, type: t, by: null }; });
+    return shuffle(picks).map(function (t, i) { return { oid: i + 1, type: t, by: null, slime: Math.random() < SLIME_CHANCE ? U.randomSlimeCell(t) : null }; });
   }
+  // the whole table, in a fixed order: taken pieces stay on the list (greyed out, with who took them) so cards never jump around under a thumb
   function remainingOffers() {
-    return pool.filter(function (x) { return !x.by; }).map(function (x) { return { oid: x.oid, type: x.type }; });
+    return pool.map(function (x) { var q = x.by ? byId[x.by] : null; return { oid: x.oid, type: x.type, slime: x.slime || null, by: x.by || 0, byName: q ? q.name : '', byColor: q ? q.color : '' }; });
   }
   // a phone that stopped answering (asleep, wifi dropped) must not hold up the whole table
   function present(p) { return p.kbd || (p.pad && p.connected) || (p.connected && Date.now() - p.lastSeen < 8000); }
 
   function doPick(p, oid) {
     if (phase !== 'pick' || !p.active) return;
-    if (p.pickedOid) { send(p, { t: 'picked', type: p.piece.type }); return; }   // resync
+    if (p.pickedOid) { send(p, { t: 'picked', type: p.piece.type, slime: p.piece.slime || null }); return; }   // resync
     var o = pool.filter(function (x) { return x.oid === oid; })[0];
     if (!o || o.by) { send(p, { t: 'pickfail', offers: remainingOffers() }); return; }
-    o.by = p.id; p.pickedOid = oid; p.piece = { type: o.type };
-    send(p, { t: 'picked', type: o.type });
+    o.by = p.id; p.pickedOid = oid; p.piece = { type: o.type, slime: o.slime || null };
+    send(p, { t: 'picked', type: o.type, slime: o.slime || null });
     var offers = remainingOffers();
     players.forEach(function (q) { send(q, { t: 'pool', offers: offers }); });
   }
@@ -225,7 +232,7 @@
       var rem = pool.filter(function (o) { return !o.by; });
       if (!rem.length) return;
       var o = rem[(Math.random() * rem.length) | 0];
-      o.by = p.id; p.pickedOid = o.oid; p.piece = { type: o.type };
+      o.by = p.id; p.pickedOid = o.oid; p.piece = { type: o.type, slime: o.slime || null };
     });
     startPlace();
   }
@@ -235,8 +242,17 @@
       p.placed = false; p.r = 0;
       p.cx = W / 2 + (Math.random() - 0.5) * 240; p.cy = H / 2 + (Math.random() - 0.5) * 120;
     });
-    placeDone = null;
+    placeDone = null; placeWarned = false;
     setPhase('place', 35);
+  }
+
+  // time is up: a piece that is hovering over a valid spot gets placed there, so forgetting to press PLACE costs nothing
+  function autoPlaceAll() {
+    active().forEach(function (p) {
+      if (!p.piece || p.placed) return;
+      var s = U.snap(p.piece.type, p.r, p.cx, p.cy);
+      if (canPlaceNow(p.piece.type, s.gx, s.gy, p.r)) { doPlace(p); if (p.placed) toast(T('toast.autoPlaced', { name: p.name }), '#9fb0ea'); }
+    });
   }
 
   function doRotate(p) {
@@ -268,6 +284,10 @@
     var pc = { id: ++uid, type: p.piece.type, gx: s.gx, gy: s.gy, r: p.r, owner: p.id, color: p.color };
     if (U.isBomb(pc.type)) { p.placed = true; detonateNow(pc, p); send(p, { t: 'placed', ok: true }); return; }   // bombs go off right away and are used up
     pieces.push(pc); U.stamp(occ, pc); p.placed = true;
+    if (p.piece.slime) {                                                  // the slimed block becomes a real slime blob on that cell (it glues to neighbours like any slime)
+      var sc = U.rotCell(PIECES[pc.type], p.piece.slime, pc.r);
+      pieces.push({ id: ++uid, type: 'slime', gx: pc.gx + sc[0], gy: pc.gy + sc[1], r: 0, owner: p.id, color: p.color });
+    }
     layout = U.buildLayout(pieces);
     var d = U.dims(PIECES[pc.type], pc.r);
     var coatCol = { slime: '#58dc46', ice: '#9fe3ff', spike: '#e8505b' }[PIECES[p.piece.type].coat];
@@ -362,6 +382,8 @@
         if (o && o !== p) toast(T('toast.trap', { name: p.name, owner: o.name }), o.color);
       } else if (e.type === 'cannon') {
         burst(e.x, e.y, '#ffe27a', 16); shake = Math.max(shake, 5);
+      } else if (e.type === 'push') {
+        burst(e.tx - e.dir * 10, e.ty, '#ffe08a', 12); var tp = byId[e.to]; if (tp) rumble(tp, 0.5, 0.3, 120);
       } else if (e.type === 'dash') {
         burst(e.x, e.y, '#7fe3ff', 10);
       } else if (e.type === 'finish') {
@@ -377,7 +399,7 @@
     if (!k) return;
     var ax = (keys.ArrowRight || keys.d ? 1 : 0) - (keys.ArrowLeft || keys.a ? 1 : 0);
     var j = !!(keys[' '] || keys.ArrowUp || keys.w);
-    k.input = { ax: ax, jump: j };
+    k.input = { ax: ax, jump: j, ay: keys.ArrowDown || keys.s ? 1 : 0 };
     k.stick = { x: ax, y: (keys.ArrowDown || keys.s ? 1 : 0) - (keys.ArrowUp || keys.w ? 1 : 0) };
     k.giveHeld = !!keys.g; if (!k.giveHeld) k.giveT = 0;
   }
@@ -417,6 +439,8 @@
       else if (phase === 'pick' && p.active && !p.pickedOid) {
         if (g.nav.x || g.nav.y) padSelect(p, g.nav.x, g.nav.y); else if (!pool.some(function (o) { return o.oid === p.selOid && !o.by; })) padSelect(p, 0, 0);
         if (g.ok && p.selOid) doPick(p, p.selOid);
+      } else if (phase === 'run' && p.active) {
+        if (g.rot || g.back) p.pushPulse = true;                         // Square / Circle shove
       } else if (phase === 'place' && p.active) {
         if (g.rot) doRotate(p);
         if (g.ok) doPlace(p);
@@ -456,7 +480,11 @@
       var a2 = active().filter(present);
       if (a2.every(function (p) { return !p.piece || p.placed; })) { if (placeDone === null) placeDone = 0.9; }
       if (placeDone !== null) { placeDone -= dt; if (placeDone <= 0) { placeDone = null; startRun(); return; } }
-      if (phaseT <= 0) startRun();
+      if (!placeWarned && phaseT <= 6) {                                         // last seconds: nudge everyone who still holds a piece
+        placeWarned = true;
+        active().forEach(function (p) { if (p.piece && !p.placed) { var s0 = U.snap(p.piece.type, p.r, p.cx, p.cy); send(p, { t: 'warn', valid: canPlaceNow(p.piece.type, s0.gx, s0.gy, p.r) }); } });
+      }
+      if (phaseT <= 0) { autoPlaceAll(); startRun(); }
     } else if (phase === 'run') {
       if (runState === 'count') {
         runT -= dt; if (runT <= 0) runState = 'go';
@@ -464,8 +492,15 @@
         runTime += dt;
         acc += dt;
         var inputs = {};
-        players.forEach(function (p) { inputs[p.id] = p.connected ? p.input : { ax: 0, jump: false }; });
-        while (acc >= FIX) { sim.step(FIX, inputs); acc -= FIX; }
+        players.forEach(function (p) {
+          var inp = p.connected ? p.input : { ax: 0, jump: false };
+          if (p.connected && !p.kbd && !p.pad && (inp.ax || inp.jump) && p.inAt && Date.now() - p.inAt > 1200) inp = p.input = { ax: 0, jump: false };   // a held key stops repeating when the phone dies: let go
+          inputs[p.id] = p.jumpPulse ? { ax: inp.ax, jump: true } : inp;
+          if (p.pushPulse) inputs[p.id] = Object.assign({}, inputs[p.id], { push: true });
+        });
+        var firstStep = true;
+        while (acc >= FIX) { sim.step(FIX, inputs); acc -= FIX; if (firstStep) { firstStep = false; players.forEach(function (p) { if (p.jumpPulse) { p.jumpPulse = false; if (!p.input.jump) inputs[p.id] = p.input; } if (p.pushPulse) { p.pushPulse = false; inputs[p.id] = Object.assign({}, inputs[p.id], { push: false }); } }); } }
+
         sim.players.forEach(function (sp) {                       // hold-to-give-up: a full ring ends your run
           var gp = byId[sp.id];
           if (!gp) return;
@@ -580,6 +615,10 @@
       txt(p.name, x + 40, y + 22, 17, p.connected ? '#fff' : '#7b84a8', 'left');
       var nw = ctx.measureText(p.name).width, dc = p.connected ? '#9fb0ea' : '#566';
       R.deviceIcon(ctx, kindOf(p), x + 40 + nw + 16, y + 17, 18, dc);
+      if (!p.kbd && !p.pad && p.connected && p.rtt) {                    // phones: live round-trip time (green fast, red slow or relayed)
+        var pc2 = p.rtt > 120 || p.route === 'relay' ? '#ff8a80' : p.rtt > 60 ? '#f2c94c' : '#7be0a0';
+        txt(Math.round(p.rtt) + ' ms' + (p.route === 'relay' ? ' relay' : ''), x + 292, y + 21, 13, pc2, 'right');
+      }
       if (p.kbd || p.pad) {                                              // local players: click/tap the row to change the nickname
         R.drawPencil(ctx, x + 40 + nw + 42, y + 17, 15, 'rgba(159,176,234,.6)');
         buttons.push({ x: x, y: y, w: 300, h: 32, fn: function () { renameLocal(p); } });
@@ -617,8 +656,9 @@
       ctx.fillStyle = hot ? 'rgba(143,168,255,.28)' : 'rgba(255,255,255,.08)'; R.rr(ctx, x, y, cw, chh, 12); ctx.fill();
       if (hot) { ctx.strokeStyle = '#8fa8ff'; ctx.lineWidth = 3; R.rr(ctx, x, y, cw, chh, 12); ctx.stroke(); }
       var tip = U.pieceTip(o.type), showTip = tip && chh >= 105;
-      R.drawPieceFit(ctx, o.type, x, y + 4, cw, chh - (showTip ? 44 : 30), null);
+      R.drawPieceFit(ctx, o.type, x, y + 4, cw, chh - (showTip ? 44 : 30), null, o.slime);
       var cat = PIECES[o.type].cat;
+      if (PIECES[o.type].kind === 'coat' && !owner) { ctx.fillStyle = '#ffd24a'; R.rr(ctx, x + 6, y + 6, 100, 20, 10); ctx.fill(); txt(T('pick.onBlock'), x + 56, y + 21, 12, '#2a2208', 'center'); }
       txt(U.pieceName(o.type), x + cw / 2, y + chh - (showTip ? 24 : 10), 15, cat === 'hazard' ? '#ff9aa2' : cat === 'helper' ? '#8ef0b8' : cat === 'chaos' ? '#ffb86b' : '#b9c4ee');
       if (showTip) txt(tip, x + cw / 2, y + chh - 8, 11, '#9fb0ea');
       players.forEach(function (q, qi) {                                  // gamepad highlight
@@ -637,35 +677,75 @@
     if (waiting.length) txt(T('pick.waitingFor', { names: waiting.slice(0, 8).map(function (p) { return p.name; }).join(', ') + (waiting.length > 8 ? '...' : '') }), W / 2, H - 40, 18, '#9fb0ea');
   }
 
+  // big, high-contrast cursor for TVs: white outline, player colour, scaled up, with a pulsing halo
   function cursorShape(x, y, color) {
+    var k = 1.9, pulse = 0.5 + 0.5 * Math.sin(clock * 6);
     ctx.save(); ctx.translate(x, y);
-    ctx.fillStyle = color; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+    ctx.fillStyle = color; ctx.globalAlpha = 0.25 + 0.2 * pulse; ctx.beginPath(); ctx.arc(8 * k, 11 * k, 20 + 5 * pulse, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.scale(k, k); ctx.lineJoin = 'round';
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 22); ctx.lineTo(6, 17); ctx.lineTo(11, 27); ctx.lineTo(15, 25); ctx.lineTo(10, 15); ctx.lineTo(17, 15); ctx.closePath();
-    ctx.fill(); ctx.stroke(); ctx.restore();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.stroke(); ctx.strokeStyle = '#000'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.fillStyle = color; ctx.fill();
+    ctx.restore();
+  }
+  function labelPill(text, x, y, color, size) {
+    ctx.save(); ctx.font = '700 ' + size + 'px system-ui, sans-serif'; var w = ctx.measureText(text).width + 18, hh = size + 10;
+    ctx.fillStyle = 'rgba(8,10,24,.85)'; R.rr(ctx, x - w / 2, y - hh / 2, w, hh, hh / 2); ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 3; R.rr(ctx, x - w / 2, y - hh / 2, w, hh, hh / 2); ctx.stroke(); ctx.restore();
+    txt(text, x, y + size * 0.35, size, '#fff', 'center');
+  }
+  // cells a coat could land on (cached: recomputed only when the pieces change)
+  var landCache = { key: '', cells: [] };
+  function landCells(type) {
+    var def = PIECES[type], one = def.single || type, key = one + ':' + pieces.length + ':' + uid;
+    if (landCache.key !== key) {
+      landCache.key = key; landCache.cells = [];
+      for (var gy = 0; gy < U.ROWS; gy++) for (var gx = 0; gx < U.COLS; gx++) if (U.canPlaceCoat(pieces, one, gx, gy, 0)) landCache.cells.push([gx, gy]);
+    }
+    return landCache.cells;
   }
 
   function drawPlaceLayer() {
+    var coatMine = active().filter(function (p) { return p.piece && !p.placed && U.isCoat(p.piece.type); })[0];
+    if (coatMine) {                                                        // coats must sit ON something: light up every block that can take one
+      var lp = 0.35 + 0.25 * Math.sin(clock * 5);
+      landCells(coatMine.piece.type).forEach(function (c) {
+        ctx.fillStyle = 'rgba(255,255,255,' + (lp * 0.5).toFixed(2) + ')'; ctx.fillRect(c[0] * TILE, c[1] * TILE, TILE, TILE);
+        ctx.strokeStyle = 'rgba(255,255,255,' + lp.toFixed(2) + ')'; ctx.lineWidth = 2; ctx.strokeRect(c[0] * TILE + 1, c[1] * TILE + 1, TILE - 2, TILE - 2);
+      });
+    }
     active().forEach(function (p) {
       if (!p.piece || p.placed) return;
       var s = U.snap(p.piece.type, p.r, p.cx, p.cy), ok = canPlaceNow(p.piece.type, s.gx, s.gy, p.r);
       var d = U.dims(PIECES[p.piece.type], p.r), isCoat = U.isCoat(p.piece.type), isSlime = isCoat && PIECES[p.piece.type].coat === 'slime';
-      R.drawPiece(ctx, { type: p.piece.type, gx: s.gx, gy: s.gy, r: p.r, color: p.color }, clock, { alpha: ok ? 0.75 : 0.35, ghost: true });
+      R.drawPiece(ctx, { type: p.piece.type, gx: s.gx, gy: s.gy, r: p.r, color: p.color, slime: p.piece.slime }, clock, { alpha: ok ? 0.75 : 0.35, ghost: true });
       if (isCoat && PIECES[p.piece.type].single && d.w > 1) {          // strips: show which cells would stay (the rest are ignored)
         var vc = U.coatValidCells(pieces, p.piece.type, s.gx, s.gy, p.r), good = {};
         vc.forEach(function (cl) { good[cl[0] + ',' + cl[1]] = 1; });
         for (var yy = s.gy; yy < s.gy + d.h; yy++) for (var xx = s.gx; xx < s.gx + d.w; xx++) if (!good[xx + ',' + yy]) { ctx.fillStyle = 'rgba(255,60,60,.4)'; ctx.fillRect(xx * TILE, yy * TILE, TILE, TILE); }
-        if (vc.length && vc.length < d.w * d.h) txt(T('place.partial'), (s.gx + d.w / 2) * TILE, s.gy * TILE - 8, 13, '#ffd08a', 'center', true);
+        if (vc.length && vc.length < d.w * d.h) txt(T('place.partial'), (s.gx + d.w / 2) * TILE, s.gy * TILE - 40, 15, '#ffd08a', 'center', true);
       }
       if (isSlime && ok) U.previewLinks(pieces, p.piece.type, s.gx, s.gy, p.r).forEach(function (l) { R.linkBlob(ctx, l, 0.85); });   // shows what it would glue
-      if (isCoat && !ok) txt(T(PIECES[p.piece.type].coat === 'spike' ? 'place.mustSitNoSpike' : 'place.mustSit'), (s.gx + d.w / 2) * TILE, s.gy * TILE - 8, 13, '#ff8a8a', 'center', true);
-      ctx.strokeStyle = ok ? p.color : '#ff4d4d'; ctx.lineWidth = 3; ctx.setLineDash([8, 5]);
+      if (isCoat && !ok) txt(T(PIECES[p.piece.type].coat === 'spike' ? 'place.mustSitNoSpike' : 'place.mustSit'), (s.gx + d.w / 2) * TILE, s.gy * TILE - 40, 15, '#ff8a8a', 'center', true);
+      var gcx = (s.gx + d.w / 2) * TILE, gcy = (s.gy + d.h / 2) * TILE, gp = 0.5 + 0.5 * Math.sin(clock * 6);
+      ctx.save(); ctx.strokeStyle = ok ? p.color : '#ff4d4d'; ctx.lineWidth = 3; ctx.globalAlpha = 0.5;                  // pulsing halo so you can find your piece in a crowd
+      ctx.strokeRect(s.gx * TILE - 4 - 4 * gp, s.gy * TILE - 4 - 4 * gp, d.w * TILE + 8 + 8 * gp, d.h * TILE + 8 + 8 * gp); ctx.restore();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 6; ctx.strokeRect(s.gx * TILE, s.gy * TILE, d.w * TILE, d.h * TILE);
+      ctx.strokeStyle = ok ? p.color : '#ff4d4d'; ctx.lineWidth = 4; ctx.setLineDash([10, 6]);
       ctx.strokeRect(s.gx * TILE, s.gy * TILE, d.w * TILE, d.h * TILE); ctx.setLineDash([]);
+      if (Math.hypot(p.cx - gcx, p.cy - gcy) > 40) {                          // cursor and piece can be far apart: connect them
+        ctx.save(); ctx.strokeStyle = p.color; ctx.globalAlpha = 0.7; ctx.lineWidth = 3; ctx.setLineDash([3, 7]); ctx.beginPath(); ctx.moveTo(p.cx, p.cy); ctx.lineTo(gcx, gcy); ctx.stroke(); ctx.restore();
+      }
+      labelPill(p.name, gcx, Math.max(16, s.gy * TILE - 18), p.color, 17);
+      if (phaseT <= 6) {                                                      // countdown: tell the player what will happen at zero
+        var secs = Math.max(1, Math.ceil(phaseT));
+        if (ok) labelPill(T('place.autoIn', { s: secs }), gcx, Math.min(H - 16, (s.gy + d.h) * TILE + 20), '#8ef0b8', 17);
+        else labelPill(T('place.notPlaced'), gcx, Math.min(H - 16, (s.gy + d.h) * TILE + 20), '#ff6a74', 17);
+      }
       if (!ok) { ctx.fillStyle = 'rgba(255,60,60,.25)'; ctx.fillRect(s.gx * TILE, s.gy * TILE, d.w * TILE, d.h * TILE); }
     });
     active().forEach(function (p) {
       if (!p.piece || p.placed) return;
       cursorShape(p.cx, p.cy, p.color);
-      txt(p.name, p.cx + 14, p.cy + 44, 12, '#fff', 'center', true);
     });
   }
 
@@ -928,6 +1008,7 @@
       if (k === 't' && phase === 'lobby' && !kb) { addPlayer('kbd-local', savedName('uch_nm_kbd') || T('name.kbd'), null, true); }
       else if ((k === ' ' || k === 'Enter') && phase === 'lobby' && players.some(function (p) { return p.connected; })) startGame();
       else if ((k === ' ' || k === 'Enter') && phase === 'score') afterScore();
+      else if (kb && phase === 'run' && (k === 'x' || k === 'Shift')) kb.pushPulse = true;
       else if (kb && phase === 'place') { if (k === 'r') doRotate(kb); if (k === 'Enter') doPlace(kb); }
       else if (kb && phase === 'pick' && /^[1-9]$/.test(k)) {
         var rem = pool.filter(function (o) { return !o.by; }), o = rem[+k - 1];
@@ -953,5 +1034,5 @@
     occ = U.makeOcc(pieces); layout = U.buildLayout(pieces);
     uid = Math.max.apply(null, [uid].concat(pieces.map(function (p) { return p.id; })));
   }
-  window.__uchHost = { dbgPeerReady: function () { peerState = 'ready'; }, get hostId() { return hostId; }, dbgSetPieces: dbgSetPieces, dbgStartRun: function () { startRun(); }, dbgForceRunGo: function () { runT = 0; }, dbgBuildPool: function (n, g) { return buildPool(n, g).map(function (o) { return o.type; }); }, get giveUps() { return giveUps; }, dbgMsg: function (id, m) { var r = onMsg(null, id ? byId[id] : null, m); return r ? r.id : null; }, dbgPlace: function (type, gx, gy, r) { var k = players.filter(function (q) { return q.kbd; })[0]; k.piece = { type: type }; k.placed = false; k.r = r || 0; var d = U.dims(PIECES[type], k.r); k.cx = (gx + d.w / 2) * TILE; k.cy = (gy + d.h / 2) * TILE; doPlace(k); return k.placed; }, players: players, get phase() { return phase; }, get pieces() { return pieces; }, get pool() { return pool; }, get sim() { return sim; }, get layout() { return layout; } }; // handy for debugging in the console
+  window.__uchHost = { dbgOffers: function () { return remainingOffers(); }, dbgSetPhaseT: function (v) { phaseT = v; }, dbgPeerReady: function () { peerState = 'ready'; }, get hostId() { return hostId; }, dbgSetPieces: dbgSetPieces, dbgStartRun: function () { startRun(); }, dbgForceRunGo: function () { runT = 0; }, dbgBuildPool: function (n, g) { return buildPool(n, g).map(function (o) { return o.type; }); }, get giveUps() { return giveUps; }, dbgMsg: function (id, m) { var r = onMsg(null, id ? byId[id] : null, m); return r ? r.id : null; }, dbgPlace: function (type, gx, gy, r) { var k = players.filter(function (q) { return q.kbd; })[0]; k.piece = { type: type }; k.placed = false; k.r = r || 0; var d = U.dims(PIECES[type], k.r); k.cx = (gx + d.w / 2) * TILE; k.cy = (gy + d.h / 2) * TILE; doPlace(k); return k.placed; }, players: players, get phase() { return phase; }, get pieces() { return pieces; }, get pool() { return pool; }, get sim() { return sim; }, get layout() { return layout; } }; // handy for debugging in the console
 })();
