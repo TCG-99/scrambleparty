@@ -60,6 +60,26 @@
     ctx.restore();
   }
 
+  // the rocket itself, centred on (cx, cy), nose pointing in direction di (0 up, 1 right, 2 down, 3 left)
+  function rocketShape(ctx, cx, cy, di, state, t, sp, age) {
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(di * Math.PI / 2);
+    var arming = state === 'wait' && age > 0.8;
+    if (arming) ctx.translate(Math.sin(t * 90) * 0.8, 0);                                                    // shudders before lift-off
+    if (state === 'fly' || arming) {                                                                          // exhaust
+      var fl = state === 'fly' ? 12 + Math.min(sp, 300) / 14 + Math.sin(t * 60) * 3 : 6 + Math.random() * 4;
+      var gr = ctx.createLinearGradient(0, 16, 0, 16 + fl); gr.addColorStop(0, '#fff6c8'); gr.addColorStop(0.4, '#ffb347'); gr.addColorStop(1, 'rgba(255,90,60,0)');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(-7, 15); ctx.lineTo(0, 16 + fl); ctx.lineTo(7, 15); ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = '#d8403a';                                                                                // fins
+    ctx.beginPath(); ctx.moveTo(-9, 4); ctx.lineTo(-15, 17); ctx.lineTo(-9, 15); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(9, 4); ctx.lineTo(15, 17); ctx.lineTo(9, 15); ctx.closePath(); ctx.fill();
+    var g = ctx.createLinearGradient(-9, 0, 9, 0); g.addColorStop(0, '#dfe5f2'); g.addColorStop(0.5, '#ffffff'); g.addColorStop(1, '#aab4cc');
+    ctx.fillStyle = g; ctx.strokeStyle = '#2b3350'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, -17); ctx.quadraticCurveTo(10, -9, 9, 2); ctx.lineTo(9, 15); ctx.lineTo(-9, 15); ctx.lineTo(-9, 2); ctx.quadraticCurveTo(-10, -9, 0, -17); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d8403a'; ctx.beginPath(); ctx.moveTo(0, -17); ctx.quadraticCurveTo(6, -12, 7, -7); ctx.lineTo(-7, -7); ctx.quadraticCurveTo(-6, -12, 0, -17); ctx.fill();   // nose cone
+    ctx.fillStyle = '#5fb6ff'; ctx.beginPath(); ctx.arc(0, 2, 4, 0, 7); ctx.fill(); ctx.stroke();               // window
+    ctx.restore();
+  }
   function anvilShape(ctx, x, y) {
     ctx.save(); ctx.translate(x, y);
     ctx.fillStyle = 'rgba(0,0,0,.28)'; rr(ctx, 4, 26, 24, 4, 2); ctx.fill();                       // base
@@ -270,7 +290,7 @@
     }
 
     ctx.save();
-    if (def.kind !== 'orbit') applyCtx(ctx, poseFor(o, pc, t));      // a wheel poses each plate separately
+    if (def.kind !== 'orbit' && def.kind !== 'rocket') applyCtx(ctx, poseFor(o, pc, t));      // a wheel poses each plate separately; a rocket flies free of its scaffold
     switch (def.kind) {
       case 'solid':
         if (def.cells) {                                   // multi-cell platform: draw cell by cell, edges only where there is no neighbour
@@ -501,6 +521,26 @@
         ctx.restore(); ctx.restore();
         dotX = x + 4; dotY = y + 4;
         break;
+      case 'rocket':                                                      // scaffold at the back (rides with its group); the rocket is drawn where the sim has it
+        var rcl = U.rocketCells(pc), rbd = o.sim && o.sim.bodyOf ? o.sim.bodyOf[pc.id] : null, rpose = poseFor(o, pc, t);
+        ctx.save(); applyCtx(ctx, rpose);
+        var sx = rcl.rear[0] * TILE, sy = rcl.rear[1] * TILE;
+        ctx.fillStyle = '#3b4663'; rr(ctx, sx + 1, sy + 1, TILE - 2, TILE - 2, 4); ctx.fill();
+        ctx.strokeStyle = '#8e9bbd'; ctx.lineWidth = 2; ctx.beginPath();                                    // lattice
+        ctx.moveTo(sx + 4, sy + 4); ctx.lineTo(sx + TILE - 4, sy + TILE - 4); ctx.moveTo(sx + TILE - 4, sy + 4); ctx.lineTo(sx + 4, sy + TILE - 4);
+        ctx.rect(sx + 4, sy + 4, TILE - 8, TILE - 8); ctx.stroke();
+        ctx.fillStyle = '#e8c85a'; ctx.fillRect(sx + 2, sy + 2, 5, 5);
+        dotX = sx + 4; dotY = sy + 4;
+        if (!rbd && !o.sim) {                                             // while placing: show the rocket at rest and its path
+          var rfx = rcl.front[0] * TILE + TILE / 2, rfy = rcl.front[1] * TILE + TILE / 2;
+          rocketShape(ctx, rfx, rfy, pc.r & 3, 'wait', t, 0, 0);
+          var dvp = [[0, -1], [1, 0], [0, 1], [-1, 0]][pc.r & 3];
+          ctx.strokeStyle = 'rgba(255,180,120,.55)'; ctx.setLineDash([6, 6]); ctx.lineWidth = 2; ctx.beginPath();
+          ctx.moveTo(rfx + dvp[0] * 20, rfy + dvp[1] * 20); ctx.lineTo(rfx + dvp[0] * 110, rfy + dvp[1] * 110); ctx.stroke(); ctx.setLineDash([]);
+        }
+        ctx.restore();
+        if (rbd && rbd.alive) rocketShape(ctx, rbd.x + rbd.w / 2, rbd.y + rbd.h / 2, rbd.di, rbd.state, t, rbd.sp, rbd.t);
+        break;
       case 'fan':                                                         // a 2x1 housing with two spinning rotors; the wind leaves the "up" side
         var spin = (o.sim ? t * 22 : t * 3), fcx = x + w / 2, fcy = y + h / 2;
         ctx.save(); ctx.translate(fcx, fcy); ctx.rotate(pc.r * Math.PI / 2);
@@ -522,9 +562,9 @@
         ctx.restore();
         dotX = x + 4; dotY = y + 4;
         break;
-      case 'portal':                                                      // a sci-fi door frame; the linked pair glows orange and blue
+      case 'portal':                                                      // a sci-fi door frame; the linked pair glows
         var por = o.sim && o.sim.portalOf ? o.sim.portalOf[pc.id] : null, role = por ? por.role : null, closing = por ? por.closing : false;
-        var pcol = role === 'a' ? [255, 154, 60] : role === 'b' ? [60, 180, 255] : [150, 160, 190];
+        var pcol = role ? [80, 195, 255] : [150, 160, 190];                  // every open door glows the same blue
         var pal = role ? (closing ? 0.35 + 0.3 * Math.sin(t * 30) : 0.85) : 0.18;
         ctx.save(); ctx.translate(x + w / 2, y + h / 2); if (pc.r % 2) ctx.rotate(Math.PI / 2);
         ctx.fillStyle = 'rgba(8,12,24,.85)'; rr(ctx, -9, -28, 18, 56, 8); ctx.fill();                       // the doorway
@@ -539,7 +579,7 @@
         ctx.strokeStyle = '#8795b8'; ctx.lineWidth = 3; rr(ctx, -10, -29, 20, 58, 9); ctx.stroke();           // frame
         ctx.fillStyle = '#4a5878'; rr(ctx, -13, -31, 26, 7, 3); ctx.fill(); rr(ctx, -13, 24, 26, 7, 3); ctx.fill();
         ctx.fillStyle = role ? 'rgb(' + pcol.join(',') + ')' : '#5d6a88';
-        ctx.beginPath(); ctx.arc(-6, -27.5, 1.8, 0, 7); ctx.arc(6, -27.5, 1.8, 0, 7); ctx.arc(-6, 27.5, 1.8, 0, 7); ctx.arc(6, 27.5, 1.8, 0, 7); ctx.fill();
+        [[-6, -27.5], [6, -27.5], [-6, 27.5], [6, 27.5]].forEach(function (d) { ctx.beginPath(); ctx.arc(d[0], d[1], 1.8, 0, 7); ctx.fill(); });
         ctx.restore();
         dotX = x + 4; dotY = y + 4;
         break;
@@ -550,6 +590,26 @@
         anvilShape(ctx, x, y, !abd && o.sim ? false : true);
         ctx.restore();
         dotX = x + 4; dotY = y + 4;
+        break;
+      case 'goo':                                                         // 2x2 lump of slime: translucent, wobbling, bubbling and dripping
+        var gA = o.ghost ? 0.9 : 1, gw = Math.sin(t * 2.2) * 2;
+        ctx.save(); ctx.globalAlpha *= 0.82 * gA;
+        var ggr = ctx.createLinearGradient(0, y, 0, y + h); ggr.addColorStop(0, '#7cf05a'); ggr.addColorStop(1, '#2fa83a');
+        ctx.fillStyle = ggr; ctx.beginPath(); ctx.moveTo(x + 4, y + h - 4);
+        ctx.lineTo(x + 2, y + 10 + gw);
+        for (i = 0; i <= 8; i++) ctx.lineTo(x + 2 + (w - 4) * i / 8, y + 6 + Math.sin(t * 2.6 + i * 0.9) * 2.4 + (i % 2 ? 0 : 1.5));
+        ctx.lineTo(x + w - 2, y + 10 - gw); ctx.lineTo(x + w - 4, y + h - 4); ctx.closePath(); ctx.fill();
+        ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(20,90,30,.75)'; ctx.stroke();
+        ctx.restore();
+        ctx.save(); ctx.globalAlpha *= gA;
+        ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.ellipse(x + 18, y + 16, 9, 4, -0.3, 0, 7); ctx.fill();   // shine
+        for (i = 0; i < 5; i++) {                                         // bubbles rising through it
+          var bph = ((t * 0.35 + i * 0.21) % 1), bxx = x + 12 + (i * 13) % (w - 24), byy = y + h - 10 - bph * (h - 22), brr = 2.5 + (i % 3);
+          ctx.strokeStyle = 'rgba(230,255,225,.75)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(bxx, byy, brr, 0, 7); ctx.stroke();
+        }
+        ctx.fillStyle = '#4fd23f';                                        // drips from the underside
+        for (i = 0; i < 3; i++) { var dpx = x + 14 + i * 20, dpl = 4 + ((t * 1.2 + i * 0.7) % 1) * 9; ctx.beginPath(); ctx.moveTo(dpx - 3, y + h - 4); ctx.lineTo(dpx + 3, y + h - 4); ctx.lineTo(dpx, y + h - 4 + dpl); ctx.fill(); }
+        ctx.restore();
         break;
       case 'blackhole':
         var bx = x + w / 2, by = y + h / 2;

@@ -217,7 +217,10 @@
     if (np === 1) {
       for (var pi = picks.length - 1; pi >= guaranteed; pi--) if (!/^bomb/.test(picks[pi]) && picks[pi] !== 'portal') { picks[pi] = 'portal'; np = 2; break; }
       for (pi = picks.length - 1; np === 1 && pi >= guaranteed; pi--) if (picks[pi] !== 'portal') { picks[pi] = 'portal'; np = 2; }      // no plain slot left: it takes a bomb's
-      if (np === 1) picks.push('portal');
+      if (np === 1) {                                                          // no room for a second one: swap the lone portal for another helper
+        var alt = Object.keys(U.PIECES).filter(function (t) { return U.PIECES[t].cat === 'helper' && t !== 'portal' && picks.indexOf(t) < 0; });
+        picks[picks.indexOf('portal')] = alt.length ? alt[(Math.random() * alt.length) | 0] : 'fan';
+      }
     }
     var bag = shuffle(shapes.slice());                                   // resolve each shaped-platform slot, avoiding repeats while we can
     picks = picks.map(function (t) { if (t !== SHAPE_SLOT) return t; if (!bag.length) bag = shuffle(shapes.slice()); return bag.pop(); });
@@ -394,12 +397,14 @@
         else if (e.type === 'bounce') burst(e.x, e.y + 12, '#3ddc84', 8);
         else if (e.type === 'dash') burst(e.x, e.y, '#7fe3ff', 8);
         else if (e.type === 'cannon') { burst(e.x, e.y, '#ffe27a', 12); shake = Math.max(shake, 4); }
-        else if (e.type === 'portal-in' || e.type === 'portal-out') burst(e.x, e.y, e.type === 'portal-in' ? '#ff9a3c' : '#3cb4ff', 12);
-        else if (e.type === 'portal-open') [e.a, e.b].forEach(function (ix, n) { var po = sim.portals[ix]; if (po && po.o) burst(po.o.cx, po.o.cy, n ? '#3cb4ff' : '#ff9a3c', 16); });
+        else if (e.type === 'boom') { burst(e.x, e.y, '#ffd24a', 28); burst(e.x, e.y, '#ff6a3c', 22); burst(e.x, e.y, '#6b6f80', 14); shake = Math.max(shake, 14); }
+        else if (e.type === 'launch') { var ld = [[0, 1], [-1, 0], [0, -1], [1, 0]][e.di & 3]; burst(e.x + ld[0] * 18, e.y + ld[1] * 18, '#d9dde8', 14); shake = Math.max(shake, 3); }
+        else if (e.type === 'portal-in' || e.type === 'portal-out') burst(e.x, e.y, '#50c3ff', 12);
+        else if (e.type === 'portal-open') [e.a, e.b].forEach(function (ix, n) { var po = sim.portals[ix]; if (po && po.o) burst(po.o.cx, po.o.cy, '#50c3ff', 16); });
         return;
       }
       var p = byId[e.id]; if (!p) return;
-      if (e.type === 'portal-in' || e.type === 'portal-out') { burst(e.x, e.y, e.type === 'portal-in' ? '#ff9a3c' : '#3cb4ff', 12); if (e.type === 'portal-out') rumble(p, 0.15, 0.1, 80); return; }
+      if (e.type === 'portal-in' || e.type === 'portal-out') { burst(e.x, e.y, '#50c3ff', 12); if (e.type === 'portal-out') rumble(p, 0.15, 0.1, 80); return; }
       if (e.type === 'death' && e.cause === 'giveup') {
         burst(e.x, e.y, p.color, 14); send(p, { t: 'died' }); rumble(p, 0.2, 0.3, 120); toast(T('toast.gaveUp', { name: p.name }), '#c9d3ff');
       } else if (e.type === 'death') {

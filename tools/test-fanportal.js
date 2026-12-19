@@ -1,4 +1,4 @@
-const U = require(require('path').join(__dirname, '..', 'sim.js'));
+const U = require('/home/claude/restore/scramble-party/sim.js');
 const { Sim } = U; let fails = 0; const ck = (n, c, x) => { console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? ' -> ' + x : '')); if (!c) fails++; };
 let id = 1; const mk = (type, gx, gy, r = 0) => ({ id: id++, type, gx, gy, r, owner: 9 });
 const P = [{ id: 1 }];
@@ -35,17 +35,17 @@ id = 1;
   s.step(1 / 60, {});
   ck('two portals are linked at once', s.portalPair && s.portalPair.length === 2 && s.portals[0].role && s.portals[1].role);
   const p = s.players[0]; p.x = 8 * 32 + 6; p.y = 19 * 32 - 28; p.vx = 200; p.vy = 0; p.onGround = true;
-  for (let i = 0; i < 6; i++) s.step(1 / 60, { ax: 1 });
+  for (let i = 0; i < 6; i++) s.step(1 / 60, { 1: { ax: 1 } });
   ck('walking into a door comes out of the other', p.x > 20 * 32 - 40, 'x=' + p.x.toFixed(0)); }
 id = 1;
 { const a = mk('portal', 8, 17, 0); const s = new Sim(); s.setup([a], P); run(s, 0.1);
   ck('a lone portal does nothing', s.portalPair === null && s.portals[0].role === null);
-  const p = s.players[0]; p.x = 8 * 32 + 6; p.y = 19 * 32 - 28; run(s, 0.3, { ax: 1 }); ck('and does not move you', p.x < 10 * 32 || p.x > 8 * 32); }
+  const p = s.players[0]; p.x = 8 * 32 + 6; p.y = 19 * 32 - 28; run(s, 0.3, { 1: { ax: 1 } }); ck('and does not move you', p.x < 10 * 32 || p.x > 8 * 32); }
 // momentum converts: walk into vertical door (r=0) -> fall out of a horizontal door (r=1)
 id = 1;
 { const a = mk('portal', 8, 17, 0), b = mk('portal', 22, 6, 1); const s = new Sim(); s.setup([a, b], P); s.step(1 / 60, {});
   const p = s.players[0]; p.x = 8 * 32 + 6; p.y = 19 * 32 - 28; p.vx = 240; p.vy = 0;
-  let out = null; for (let i = 0; i < 8; i++) { s.step(1 / 60, { ax: 1 }); }
+  let out = null; for (let i = 0; i < 8; i++) { s.step(1 / 60, { 1: { ax: 1 } }); }
   // just after teleport, speed should be downward (door b is horizontal, +dir down) if A's travel was +a(right)
   const ia = s.portalPair; const rolesAB = s.portals.map(q => q.role);
   // find the exit and ensure vy mostly downward OR vx mostly ... depends which end is A: check the portal the player is near
@@ -61,7 +61,7 @@ id = 1;
 id = 1;
 { const a = mk('portal', 8, 17, 0), b = mk('portal', 14, 17, 0); const s = new Sim(); s.setup([a, b], P); s.step(1 / 60, {});
   const p = s.players[0]; p.x = 8 * 32 + 6; p.y = 19 * 32 - 28; p.vx = 220; let tele = 0;
-  for (let i = 0; i < 60; i++) { s.step(1 / 60, { ax: 1 }); s.events.forEach(e => { if (e.type === 'portal-in') tele++; }); s.events = []; }
+  for (let i = 0; i < 60; i++) { s.step(1 / 60, { 1: { ax: 1 } }); s.events.forEach(e => { if (e.type === 'portal-in') tele++; }); s.events = []; }
   ck('one hop only, no ping-pong', tele === 1, 'teleports=' + tele); }
 // pair swapping: 3 portals, never the same pair twice in a row; with 2 portals stays
 id = 1;
@@ -79,4 +79,57 @@ id = 1;
 { const a = mk('portal', 8, 12, 0), b = mk('portal', 24, 12, 0), an = mk('anvil', 5, 12); const s = new Sim(); s.setup([a, b, an], P); s.step(1 / 60, {});
   const bd = s.bodyOf[an.id]; bd.x = 8 * 32 + 6; bd.y = 12 * 32 + 20; bd.vx = 200; bd.vy = 0; for (let i = 0; i < 8; i++) s.step(1 / 60, {});
   ck('anvils go through portals', bd.alive && bd.x > 20 * 32, 'x=' + bd.x.toFixed(0)); }
+// ===== portals at any angle, including doors that are turning right now =====
+{ const T = require('path').join(__dirname, '..', 'sim.js'); const UU = require(T); const S = UU.Sim;
+  const mk2 = (type, gx, gy, r = 0, i) => ({ id: i, type, gx, gy, r, owner: 9 });
+  const half = () => 8;
+  // B glued to a spinner (so it turns), A on its own
+  const A = mk2('portal', 6, 14, 0, 1), sp = mk2('spinner3', 22, 6, 0, 2), B = mk2('portal', 20, 7, 1, 3), sl = mk2('slime', 21, 7, 0, 4);
+  const s = new S(); s.setup([A, sp, B, sl], P);
+  const angs = new Set(); let allOk = true, maxErr = 0;
+  for (let n = 0; n < 12; n++) {
+    for (let i = 0; i < 25; i++) { s.step(1 / 60, {}); s.players[0].x = 100; s.players[0].y = 100; s.players[0].vy = 0; }
+    s.portalPair = [0, 1]; s.portalNext = 1e9;
+    const pa = s.portals[0], pb = s.portals[1];
+    const res = s._portalCross(pa.o.cx, pa.o.cy, 400, 0, half);
+    if (!res) { allOk = false; continue; }
+    const vb = s._doorVel(pb, res.x, res.y);
+    const rel = [res.vx - vb.x, res.vy - vb.y], want = [400 * Math.cos(pb.ang), 400 * Math.sin(pb.ang)];
+    maxErr = Math.max(maxErr, Math.hypot(rel[0] - want[0], rel[1] - want[1]));
+    angs.add(Math.round(pb.ang * 20));
+  }
+  ck('exit direction follows the exit door at every angle it passes through', allOk && maxErr < 1e-6, 'max error ' + maxErr.toExponential(1) + ', ' + angs.size + ' different angles');
+  ck('the door really was turning', angs.size >= 6);
+  // the exit door's own motion is added on
+  { const pb = s.portals[1], res = s._portalCross(s.portals[0].o.cx, s.portals[0].o.cy, 400, 0, half), vb = s._doorVel(pb, res.x, res.y);
+    ck('a turning exit door adds its own speed', Math.hypot(vb.x, vb.y) > 5, 'door speed ' + Math.hypot(vb.x, vb.y).toFixed(0)); }
+  // entry at an arbitrary angle: the turn between in and out equals the angle between the doors
+  { let worst = 0, cnt = 0;
+    const A2 = mk2('spinner3', 6, 6, 0, 1), PA = mk2('portal', 4, 7, 1, 2), SL = mk2('slime', 5, 7, 0, 3), PB = mk2('portal', 30, 14, 0, 4);
+    const s2 = new S(); s2.setup([A2, PA, SL, PB], P);
+    for (let n = 0; n < 12; n++) {
+      for (let i = 0; i < 20; i++) { s2.step(1 / 60, {}); s2.players[0].x = 100; s2.players[0].y = 500; s2.players[0].vy = 0; }
+      s2.portalPair = [0, 1]; s2.portalNext = 1e9;
+      const pa = s2.portals[0], pb = s2.portals[1], va = s2._doorVel(pa, pa.o.cx, pa.o.cy);
+      const res = s2._portalCross(pa.o.cx, pa.o.cy, 300, 180, half); if (!res) { worst = 9; continue; }
+      const rin = [300 - va.x, 180 - va.y], rout = [res.vx, res.vy];
+      if (Math.abs(rin[0] * Math.cos(pa.ang) + rin[1] * Math.sin(pa.ang)) < 150) continue;          // slower than the minimum exit speed: that is clamped on purpose
+      cnt++;
+      const turn = Math.atan2(rout[1], rout[0]) - Math.atan2(rin[1], rin[0]), want = pb.ang - pa.ang;
+      const sgnFlip = Math.abs(rin[0] * Math.cos(pa.ang) + rin[1] * Math.sin(pa.ang)) < 20;
+      const d = Math.atan2(Math.sin(turn - want), Math.cos(turn - want));
+      const d2 = Math.atan2(Math.sin(turn - want - Math.PI), Math.cos(turn - want - Math.PI));
+      worst = Math.max(worst, Math.min(Math.abs(d), Math.abs(d2)));
+      ck.speedOk = ck.speedOk !== false && Math.abs(Math.hypot(rout[0], rout[1]) - Math.hypot(rin[0], rin[1])) < 1e-6;
+    }
+    ck('speed is kept and the velocity is turned by the angle between the doors, with the entry door spinning', worst < 1e-6 && ck.speedOk !== false && cnt >= 4, 'worst angle error ' + worst.toExponential(1) + ' over ' + cnt + ' angles'); } }
+// ===== projectiles =====
+{ id = 1; const a = mk('portal', 12, 17, 0), b = mk('portal', 24, 10, 1); const s = new Sim(); s.setup([a, b], P); s.step(1 / 60, {});
+  const ar = { x: 8 * 32, y: 17 * 32 + 30, vx: 380, vy: 0, ang: 0, owner: 9, hx: 0, hy: 0 }; s.arrows.push(ar);
+  for (let i = 0; i < 40 && s.arrows.length; i++) s.step(1 / 60, {});
+  ck('an arrow shot into a door comes out of the other', s.arrows.length === 1 && Math.hypot(ar.hx - 24 * 32 - 32, ar.hy - 10 * 32 - 16) < 160, 'head at ' + ar.hx.toFixed(0) + ',' + ar.hy.toFixed(0));
+  ck('and travels along the exit door (down out of a horizontal door)', Math.abs(ar.vy) > 300 && Math.abs(ar.vx) < 1, ar.vx.toFixed(0) + ',' + ar.vy.toFixed(0)); }
+{ id = 1; const a = mk('portal', 12, 14, 0), b = mk('portal', 24, 10, 1), r = mk('rocket', 6, 15, 1); const s = new Sim(); s.setup([a, b, r], P);
+  const bd = s.bodyOf[r.id]; let seen = false; for (let i = 0; i < 400 && bd.alive; i++) { s.step(1 / 60, {}); if (s.events.some(e => e.type === 'portal-out')) seen = true; s.events = []; if (seen && bd.di !== 1) break; }
+  ck('a rocket flying right into a door comes out of the other one', seen && bd.di !== 1, 'di=' + bd.di); }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);

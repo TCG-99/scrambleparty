@@ -25,6 +25,8 @@
   var CANNON_HOLD = 0.55, CANNON_SPEED = 900, DASH_SPEED = 700, DASH_LOCK = 0.17, DASH_CD = 0.4, DASH_BLEED = 550, DASH_BLEED_T = 1.5;   // the dash's speed fades out faster than a cannon's
   var FAN_LEN = 3 * TILE, FAN_ACC = 2800, FAN_VMAX = 360;                 // fan: wind reach, push strength, speed it stops adding at
   var PORTAL_T = 6.0, PORTAL_WARN = 0.8, PORTAL_CD = 0.45, PORTAL_MINV = 150;   // portals: how long a pair stays open, closing flicker, re-entry delay, minimum exit speed
+  var ROCKET_DELAY = 1.6, ROCKET_ACC = 260, ROCKET_V = 300, ROCKET_R = 78, ROCKET_L = 32, ROCKET_A = 26;   // rocket: launch delay, ramp-up, cruise speed, blast radius, body length/width
+  var GOO_SINK = 46, GOO_MAXVX = 0.45;                                       // slime block: sink speed (px/s) and run speed factor
   var ANVIL_G = 2100, ANVIL_MAX = 900, ANVIL_KILL = 230, ANVIL_SIZE = 30, ANVIL_FRIC = 2600;   // anvil: heavy fall, kills above this speed
   var CRUMBLE_SHAKE = 0.55, CRUMBLE_GONE = 3.5;
   var FLAME_CYCLE = 3.0, FLAME_OFF = 1.3, FLAME_WARN = 0.5, FLAME_LEN = 3.5 * TILE;
@@ -57,6 +59,8 @@
     turret:   { name: 'Crossbow',        cat: 'hazard',   kind: 'turret',   w: 1, h: 1 },
     bounce:   { name: 'Bounce Pad',      cat: 'helper',   kind: 'bounce',   w: 1, h: 1 },
     ice:      { name: 'Ice',             cat: 'helper',   kind: 'ice',      w: 4, h: 1, rots: [0] },
+    slimeblock: { name: 'Slime Block',     cat: 'helper',   kind: 'goo',      w: 2, h: 2, rots: [0],
+                 tip: 'A 2x2 lump of slime you sink through. Gloopy to move in, and it glues whatever touches it' },
     conveyor: { name: 'Conveyor',        cat: 'helper',   kind: 'conveyor', w: 4, h: 1, rots: [0, 1, 2, 3], tip: 'Pushes you along. Stood on its end, each side pushes you its own way' },
     ladder:   { name: 'Ladder',          cat: 'helper',   kind: 'ladder',   w: 1, h: 3, rots: [0], tip: 'Hold JUMP to climb, let go to slide down' },
     slime:    { name: 'Slime Blob',      cat: 'helper',   kind: 'coat', coat: 'slime', w: 1, h: 1,
@@ -100,6 +104,8 @@
                  tip: 'Blows a steady wind up to 3 tiles. Platforms in the way block it. Rotate to aim it' },
     portal:    { name: 'Portal',           cat: 'helper',   kind: 'portal',   w: 1, h: 2, rots: [0, 1, 2, 3],
                  tip: 'A door frame. The game links two portals at random and swaps the pair every few seconds. A lone portal does nothing' },
+    rocket:    { name: 'Rocket Launcher',  cat: 'hazard',   kind: 'rocket',   w: 1, h: 2, rots: [0, 1, 2, 3],
+                 tip: 'A rocket on a scaffold. It lifts off after a moment and flies straight. Explodes when its tip hits something or a hazard hits it. You can ride it' },
     // ---- chaos: removes pieces when the building phase ends ----
     bomb1:     { name: 'Small Bomb',       cat: 'chaos',    kind: 'bomb',     w: 1, h: 1, radius: 2.0, rots: [0],
                  tip: 'Destroys pieces within 2 tiles' },
@@ -325,6 +331,16 @@
     for (var k = 0; k < 4; k++) rectCells(orbitPlate(pc, k)).forEach(function (c) { out.push({ c: c, k: k }); });
     return out;
   }
+  // a rocket launcher is two tiles: the scaffold at the back and the rocket in front of it. Returns [col,row] for each (r: 0 up, 1 right, 2 down, 3 left)
+  function rocketCells(pc) {
+    var gx = pc.gx, gy = pc.gy;
+    switch (pc.r & 3) {
+      case 0: return { rear: [gx, gy + 1], front: [gx, gy] };
+      case 1: return { rear: [gx, gy], front: [gx + 1, gy] };
+      case 2: return { rear: [gx, gy], front: [gx, gy + 1] };
+      default: return { rear: [gx + 1, gy], front: [gx, gy] };
+    }
+  }
   // cells the piece's solid body occupies at t = 0 (the "rest pose"); coats can only be put on these
   function restCells(pc) {
     var k = PIECES[pc.type].kind;
@@ -334,6 +350,7 @@
     if (k === 'pendulum') return rectCells(pendulumBob(pc));
     if (k === 'piston') return rectCells(pistonGeom(pc).head);
     if (k === 'orbit') return orbitCells(pc).map(function (q) { return q.c; });
+    if (k === 'rocket') return [rocketCells(pc).rear];                      // the rocket itself flies off, so only the scaffold can be coated
     return footprintCells(pc);
   }
 
@@ -363,7 +380,7 @@
     for (var y = gy; y < gy + d.h; y++) for (var x = gx; x < gx + d.w; x++) {
       var k = cellKey(x, y);
       var on = m.slimed[k], coat = PIECES[type].coat;
-      if (!m.owner[k] || (on && (on[coat] || on.spike || spike))) continue;          // slime and ice can share a cell (that freezes the slime); spikes want a bare block
+      if (!m.owner[k] || (m.owner[k] !== WORLD && PIECES[m.owner[k].type].kind === 'goo') || (on && (on[coat] || on.spike || spike))) continue;          // slime and ice can share a cell (that freezes the slime); spikes want a bare block
       if (spike && m.owner[k] === WORLD) continue;
       out.push([x, y]);
     }
@@ -445,6 +462,12 @@
     }
     var world = grp(0); world.hasWorld = true;
     var groupOf = {}, jammedSet = {};
+    real.forEach(function (pc) {                              // a slime block glues to everything it touches, like slime does
+      if (PIECES[pc.type].kind !== 'goo') return;
+      footprintCells(pc).forEach(function (cl) {
+        DIRS.forEach(function (dv) { var nn = nodeAt(cellKey(cl[0] + dv[0], cl[1] + dv[1])); if (nn !== null && nn !== pc.id) uni(pc.id, nn); });
+      });
+    });
     var plateGroups = {};
     real.forEach(function (pc) {
       var g = grp(pc.id); g.pieces.push(pc); groupOf[pc.id] = g;
@@ -651,6 +674,18 @@
           }
           break;
         case 'blackhole': holes.push({ x: x + w / 2, y: y + h / 2, owner: pc.owner, g: g }); break;
+        case 'goo':                                                         // no hitbox: a zone you sink through (it still glues, see buildLayout)
+          zones.push({ x: x, y: y, w: w, h: h, g: g, owner: pc.owner, coat: 'goo', frozen: false, pid: pc.id });
+          break;
+        case 'rocket':
+          var rc2 = rocketCells(pc), rear = { x: rc2.rear[0] * TILE, y: rc2.rear[1] * TILE, w: TILE, h: TILE };
+          body('solid', rear);                                                // the scaffold stays
+          var rk = { isBody: true, kin: true, type: 'rocket', id: 'b' + pc.id, pid: pc.id, owner: pc.owner, alive: true, state: 'wait', t: 0, t0: 0, sp: 0, r: pc.r, di: pc.r & 3,
+                     cx0: rc2.front[0] * TILE + TILE / 2, cy0: rc2.front[1] * TILE + TILE / 2, g: g, vx: 0, vy: 0, dx: 0, dy: 0, onGround: false, groundObj: null, boom: false,
+                     x: 0, y: 0, w: 0, h: 0, off0: 0 };
+          setRocketRect(rk, rk.cx0, rk.cy0);
+          bodies.push(rk); bodyOf[pc.id] = rk;
+          break;
         case 'fan':
           fans.push({ body: body('solid', rect), x: x + w / 2, y: y + h / 2, dir: pc.r, owner: pc.owner, g: g, pid: pc.id });
           break;
@@ -704,8 +739,64 @@
     return { isBody: true, type: kind, id: 'b' + pc.id, pid: pc.id, owner: pc.owner, alive: true, x: x + off, y: y + off, w: k.size, h: k.size, vx: 0, vy: 0,
              onGround: false, groundObj: null, carrier: null, stuck: false, padCd: 0, dashCd: 0, cannonCd: 0, cannon: null, dx: 0, dy: 0, prevVy: 0, g: null, off0: off };
   }
+  function inObb(o, x, y) { var dx = x - o.cx, dy = y - o.cy, lx = dx * o.c + dy * o.s, ly = -dx * o.s + dy * o.c; return Math.abs(lx) <= o.hw && Math.abs(ly) <= o.hh; }
+  var DIRV = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  function setRocketRect(b, cx, cy) {                                      // axis-aligned box around the rocket's centre, long side along its flight direction
+    var vert = b.di % 2 === 0; b.w = vert ? ROCKET_A : ROCKET_L; b.h = vert ? ROCKET_L : ROCKET_A; b.x = cx - b.w / 2; b.y = cy - b.h / 2;
+  }
+  Sim.prototype._explode = function (b) {
+    if (!b.alive) return;
+    b.alive = false;
+    var dv = DIRV[b.di], ex = b.x + b.w / 2 + dv[0] * ROCKET_L / 2, ey = b.y + b.h / 2 + dv[1] * ROCKET_L / 2;
+    this.events.push({ type: 'boom', body: true, bid: b.id, kind: 'rocket', x: ex, y: ey, r: ROCKET_R });
+    for (var i = 0; i < this.players.length; i++) {
+      var p = this.players[i];
+      if (!p.alive || p.finished) continue;
+      var nx = Math.max(p.x, Math.min(ex, p.x + p.w)), ny = Math.max(p.y, Math.min(ey, p.y + p.h));
+      if (Math.hypot(nx - ex, ny - ey) <= ROCKET_R) this.kill(p, 'rocket', b.owner);
+    }
+    for (i = 0; i < this.bodies.length; i++) {                              // a blast sets off a neighbouring rocket
+      var o = this.bodies[i];
+      if (o !== b && o.alive && o.type === 'rocket' && Math.hypot(o.x + o.w / 2 - ex, o.y + o.h / 2 - ey) <= ROCKET_R + 16) o.boom = true;
+    }
+  };
+  Sim.prototype.stepRocket = function (b, dt) {
+    var i, k, ox = b.x, oy = b.y, th = b.g.pose ? b.g.pose.th : 0;
+    b.t += dt;
+    if (b.state === 'wait') {                                               // sits on its scaffold (and goes where the scaffold's group goes)
+      b.di = (b.r + Math.round(th / (Math.PI / 2)) % 4 + 4) & 3;
+      var q = applyPose(b.g.pose, b.cx0, b.cy0); setRocketRect(b, q.x, q.y);
+      if (b.t >= ROCKET_DELAY) { b.state = 'fly'; b.t0 = b.t; this.bev('launch', b, { di: b.di }); }
+    } else {
+      b.sp = Math.min(ROCKET_V, ROCKET_ACC * (b.t - b.t0) + 40);
+      var dv = DIRV[b.di]; b.x += dv[0] * b.sp * dt; b.y += dv[1] * b.sp * dt;
+    }
+    b.dx = b.x - ox; b.dy = b.y - oy;
+    b.portalCd = Math.max(0, (b.portalCd || 0) - dt);
+    this._portalRocket(b);
+    var rc = { x: b.x, y: b.y, w: b.w, h: b.h }, dv2 = DIRV[b.di];
+    if (b.boom) return this._explode(b);
+    // the tip: a thin strip across the nose
+    var vert = b.di % 2 === 0, cxr = b.x + b.w / 2, cyr = b.y + b.h / 2;
+    var tip = vert ? { x: cxr - ROCKET_A / 2 + 2, y: cyr + dv2[1] * (ROCKET_L / 2 + 1) - 1.5, w: ROCKET_A - 4, h: 3 } : { x: cxr + dv2[0] * (ROCKET_L / 2 + 1) - 1.5, y: cyr - ROCKET_A / 2 + 2, w: 3, h: ROCKET_A - 4 };
+    if (b.state === 'fly') {
+      for (k = 0; k < this.solids.length; k++) { var so = this.solids[k]; if (!so.oneway && !so.off && overlap(tip, so)) return this._explode(b); }
+      for (k = 0; k < this.dyn.length; k++) { var dn = this.dyn[k]; if (!dn.oneway && !dn.off && obbMtv(dn.o, tip)) return this._explode(b); }
+      for (k = 0; k < this.bodies.length; k++) { var ob = this.bodies[k]; if (ob !== b && ob.alive && overlap(tip, ob)) return this._explode(b); }
+    }
+    // anything dangerous touching it, anywhere on its body
+    for (i = 0; i < this.arrows.length; i++) { var a = this.arrows[i]; if (circleHit(a.hx, a.hy, 4, rc)) { a.dead = true; return this._explode(b); } }
+    for (i = 0; i < this.saws.length; i++) { var s = this.saws[i]; if (circleHit(s.cx, s.cy, s.r - 3, rc)) return this._explode(b); }
+    for (i = 0; i < this.railNow.length; i++) { var rs = this.railNow[i]; if (circleHit(rs.cx, rs.cy, rs.r, rc)) return this._explode(b); }
+    for (i = 0; i < this.spikes.length; i++) if (obbMtv(this.spikes[i].o, rc)) return this._explode(b);
+    for (i = 0; i < this.flameNow.length; i++) { var fn = this.flameNow[i]; if (fn.on && obbMtv(fn.o, rc)) return this._explode(b); }
+    for (i = 0; i < this.bodies.length; i++) { var an = this.bodies[i]; if (an !== b && an.alive && an.type === 'anvil' && Math.hypot(an.vx, an.vy) >= ANVIL_KILL && overlap(rc, an)) return this._explode(b); }
+    for (i = 0; i < this.holes.length; i++) if (Math.hypot(this.holes[i].cx - (b.x + b.w / 2), this.holes[i].cy - (b.y + b.h / 2)) < HOLE_KILL) { b.alive = false; this.bev('swallowed', b); return; }
+    if (b.x < -120 || b.x > W + 120 || b.y < -140 || b.y > H + 120) b.alive = false;
+  };
   Sim.prototype.stepBody = function (b, dt) {
     if (!b.alive) return;
+    if (b.kin) return this.stepRocket(b, dt);
     var K = BODY_KINDS[b.type], i, m, ox = b.x, oy = b.y, all = this.solids;
     for (i = 0; i < this.bodies.length; i++) if (this.bodies[i] !== b && this.bodies[i].alive) { if (all === this.solids) all = this.solids.slice(); all.push(this.bodies[i]); }
     b.portalCd = Math.max(0, (b.portalCd || 0) - dt); b.padCd = Math.max(0, b.padCd - dt); b.dashCd = Math.max(0, b.dashCd - dt); b.cannonCd = Math.max(0, b.cannonCd - dt);
@@ -730,9 +821,10 @@
       b.x += nw.x - cx0; b.y += nw.y - cy0; this._pushStatic(b);
     }
 
-    var stuck = false, stuckG = null, iceZ = false;                    // slime holds it where it hits (not its own slime, not frozen slime); ice makes it slide
+    var stuck = false, stuckG = null, iceZ = false, inGoo = false;      // slime holds it where it hits (not its own slime, not frozen slime); ice makes it slide; goo lets it sink
     for (i = 0; i < this.zones.length; i++) {
       var z = this.zones[i];
+      if (z.coat === 'goo') { if (z.g !== b.g && inObb(z.o, b.x + b.w / 2, b.y + b.h * 0.6)) { inGoo = true; stuckG = z.g; } continue; }
       if (z.coat === 'ice' || z.frozen) { m = obbMtv(z.o, b); if (m && m.ny < -0.5) iceZ = true; continue; }
       if (z.g === b.g) continue;
       if (obbMtv(z.o, b)) { stuck = true; stuckG = z.g; }
@@ -753,6 +845,7 @@
       if (hd < HOLE_KILL) { b.alive = false; this.bev('swallowed', b); return; }
       if (hd < HOLE_R) { var pf = HOLE_PULL * (1 - hd / HOLE_R) * dt; pdx += hx / hd * pf; pdy += hy / hd * pf; }
     }
+    if (inGoo) { b.vy = Math.min(b.vy, GOO_SINK * 1.3); b.vx *= Math.max(0, 1 - 6 * dt); b.onGround = false; if (stuckG && !stuckG.isStatic) b.carrier = stuckG; }
     this._wind(b, dt, K.windK || 1);
     var sv = Math.hypot(b.vx, b.vy), pvy = b.vy;
     b.onGround = false; b.groundObj = null; b.carrier = null;
@@ -882,6 +975,7 @@
   };
 
   Sim.prototype.step = function (dt, inputs) {
+    this.dtLast = dt;
     this.t += dt;
     this._refresh(false);
     this._portalTick();
@@ -904,14 +998,15 @@
     }
     for (i = this.arrows.length - 1; i >= 0; i--) {
       var a = this.arrows[i];
-      a.x += a.vx * dt; a.y += a.vy * dt;
+      a.x += a.vx * dt; a.y += a.vy * dt; if (a.pcd) a.pcd = Math.max(0, a.pcd - dt);
       a.hx = a.x + Math.cos(a.ang) * 7; a.hy = a.y + Math.sin(a.ang) * 7;
+      this._portalArrow(a);
       var dead = a.dead, k;
       for (k = 0; k < this.solids.length && !dead; k++) {
         var so = this.solids[k];
         if (!so.oneway && !so.off && circleHit(a.hx, a.hy, 3, so)) dead = true;
       }
-      for (k = 0; k < this.bodies.length && !dead; k++) if (this.bodies[k].alive && circleHit(a.hx, a.hy, 3, this.bodies[k])) dead = true;
+      for (k = 0; k < this.bodies.length && !dead; k++) if (this.bodies[k].alive && circleHit(a.hx, a.hy, 3, this.bodies[k])) { dead = true; if (this.bodies[k].type === 'rocket') this.bodies[k].boom = true; }
       for (k = 0; k < this.dyn.length && !dead; k++) if (!this.dyn[k].oneway && !this.dyn[k].off && circleObb(a.hx, a.hy, 3, this.dyn[k].o)) dead = true;
       if (a.x < -80 || a.x > W + 80 || a.y < -80 || a.y > H + 80) dead = true;
       if (dead) this.arrows.splice(i, 1);
@@ -1014,31 +1109,78 @@
     }
     for (i = 0; i < n; i++) { var po = this.portals[i]; po.role = i === this.portalPair[0] ? 'a' : i === this.portalPair[1] ? 'b' : null; po.closing = !!po.role && this.portalNext - this.t < PORTAL_WARN; }
   };
-  // step through an open portal: you come out of the other one travelling the same way through it, with your speed turned to match its direction
-  Sim.prototype._portalTry = function (e) {
+  // how fast a point of a (moving or spinning) door is going, from how its group moved in the last step
+  Sim.prototype._doorVel = function (D, x, y) {
+    var g = D.g;
+    if (g.isStatic || !g.prev || !(this.dtLast > 0)) return { x: 0, y: 0 };
+    var q = unapplyPose(g.pose, x, y), was = applyPose(g.prev, q.x, q.y);
+    return { x: (x - was.x) / this.dtLast, y: (y - was.y) / this.dtLast };
+  };
+  /*
+   * The portal maths, for anything with a position and a velocity (players, loose bodies, arrows, rockets).
+   * Works at any door angle, including doors that are turning right now:
+   *  - velocity is taken relative to the entry door (so a door spinning into you adds its own speed),
+   *  - split into "through the door" and "along the door", and rebuilt on the exit door's axes (any angle),
+   *  - the exit door's own motion is added back on.
+   * `half(dx, dy)` is how far the thing reaches along a direction, so it comes out clear of the frame.
+   * Returns the new centre and velocity, or null if the point is not inside an open door.
+   */
+  Sim.prototype._portalCross = function (cx, cy, vx, vy, half) {
     var pr = this.portalPair;
-    if (!pr || (e.portalCd || 0) > 0) return false;
-    var cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+    if (!pr) return null;
     for (var k = 0; k < 2; k++) {
       var A = this.portals[pr[k]], B = this.portals[pr[1 - k]], o = A.o;
       var dx = cx - o.cx, dy = cy - o.cy, lx = dx * o.c + dy * o.s, ly = -dx * o.s + dy * o.c;
       if (Math.abs(lx) > o.hw || Math.abs(ly) > o.hh) continue;
+      var va = this._doorVel(A, cx, cy), rx = vx - va.x, ry = vy - va.y;
       var ax = Math.cos(A.ang), ay = Math.sin(A.ang), atx = -ay, aty = ax, bx = Math.cos(B.ang), by = Math.sin(B.ang), btx = -by, bty = bx;
-      var vn = e.vx * ax + e.vy * ay, vt = e.vx * atx + e.vy * aty, off = dx * ax + dy * ay;
+      var vn = rx * ax + ry * ay, vt = rx * atx + ry * aty, off = dx * ax + dy * ay;
       var sgn = Math.abs(vn) > 20 ? (vn > 0 ? 1 : -1) : (off > 0 ? -1 : 1);
       var out = sgn * Math.max(Math.abs(vn), PORTAL_MINV), lat = clamp(dx * atx + dy * aty, -(TILE - 8), TILE - 8);
-      var half = Math.abs(bx) * e.w / 2 + Math.abs(by) * e.h / 2, dist = TILE / 2 + half + 2;
-      var nx = B.o.cx + bx * sgn * dist + btx * lat, ny = B.o.cy + by * sgn * dist + bty * lat;
-      this.pev('portal-in', e, { x: cx, y: cy, ang: A.ang });
-      e.x = nx - e.w / 2; e.y = ny - e.h / 2; e.vx = bx * out + btx * vt; e.vy = by * out + bty * vt;
-      e.onGround = false; e.groundObj = null; e.carrier = null; e.portalCd = PORTAL_CD; e.climbing = false; e.jumping = false; e.coyote = 0; e.stickCd = 0.3;
-      if (e.noGravT !== undefined && !e.isBody) e.noGravT = 0;
-      if (!e.isBody && Math.abs(e.vx) > 1) e.face = e.vx > 0 ? 1 : -1;
-      this._pushStatic(e);
-      this.pev('portal-out', e, { ang: B.ang });
-      return true;
+      var dist = TILE / 2 + half(bx, by) + 2, nx = B.o.cx + bx * sgn * dist + btx * lat, ny = B.o.cy + by * sgn * dist + bty * lat;
+      var vb = this._doorVel(B, nx, ny);
+      return { x: nx, y: ny, vx: bx * out + btx * vt + vb.x, vy: by * out + bty * vt + vb.y, inX: cx, inY: cy, inAng: A.ang, outAng: B.ang };
     }
-    return false;
+    return null;
+  };
+  // players and loose bodies step through; they come out of the other door travelling the same way through it
+  Sim.prototype._portalTry = function (e) {
+    if (!this.portalPair || (e.portalCd || 0) > 0) return false;
+    var cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+    var res = this._portalCross(cx, cy, e.vx, e.vy, function (bx, by) { return Math.abs(bx) * e.w / 2 + Math.abs(by) * e.h / 2; });
+    if (!res) return false;
+    this.pev('portal-in', e, { x: res.inX, y: res.inY, ang: res.inAng });
+    e.x = res.x - e.w / 2; e.y = res.y - e.h / 2; e.vx = res.vx; e.vy = res.vy;
+    e.onGround = false; e.groundObj = null; e.carrier = null; e.portalCd = PORTAL_CD; e.climbing = false; e.jumping = false; e.coyote = 0; e.stickCd = 0.3;
+    if (e.noGravT !== undefined && !e.isBody) e.noGravT = 0;
+    if (!e.isBody && Math.abs(e.vx) > 1) e.face = e.vx > 0 ? 1 : -1;
+    this._pushStatic(e);
+    this.pev('portal-out', e, { ang: res.outAng });
+    return true;
+  };
+  // an arrow in flight (its head is the point that counts); it keeps its speed and comes out pointing along the exit door
+  Sim.prototype._portalArrow = function (a) {
+    if (!this.portalPair || (a.pcd || 0) > 0) return;
+    var res = this._portalCross(a.hx, a.hy, a.vx, a.vy, function () { return 8; });
+    if (!res) return;
+    var sp = Math.hypot(a.vx, a.vy), nsp = Math.hypot(res.vx, res.vy) || 1;
+    a.vx = res.vx / nsp * sp; a.vy = res.vy / nsp * sp; a.ang = Math.atan2(a.vy, a.vx);
+    a.hx = res.x; a.hy = res.y; a.x = a.hx - Math.cos(a.ang) * 7; a.y = a.hy - Math.sin(a.ang) * 7; a.pcd = PORTAL_CD;
+    this.events.push({ type: 'portal-in', body: true, x: res.inX, y: res.inY }); this.events.push({ type: 'portal-out', body: true, x: res.x, y: res.y });
+  };
+  // a rocket flies straight, so it leaves the exit door along the nearest of its four directions
+  Sim.prototype._portalRocket = function (b) {
+    if (!this.portalPair || (b.portalCd || 0) > 0 || b.state !== 'fly') return false;
+    var dv = DIRV[b.di], cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    var res = this._portalCross(cx, cy, dv[0] * b.sp, dv[1] * b.sp, function () { return ROCKET_L / 2; });
+    if (!res) return false;
+    var ang = Math.atan2(res.vy, res.vx);
+    b.di = ((Math.round(ang / (Math.PI / 2)) + 1) % 4 + 4) % 4;
+    b.sp = clamp(Math.hypot(res.vx, res.vy), 120, ROCKET_V);
+    var nd = DIRV[b.di]; setRocketRect(b, res.x + nd[0] * 4, res.y + nd[1] * 4);
+    b.portalCd = PORTAL_CD; b.dx = 0; b.dy = 0;
+    this.bev('portal-in', b, { x: res.inX, y: res.inY }); this.bev('portal-out', b);
+    return true;
   };
   Sim.prototype.pev = function (type, e, extra) { if (e.isBody) this.bev(type, e, extra); else this.ev(type, e, extra); };
 
@@ -1119,7 +1261,21 @@
     var rc = { x: side < 0 ? p.x - 2 : p.x + p.w, y: p.y + 3, w: 2, h: p.h - 6 }, i;
     for (i = 0; i < this.solids.length; i++) if (!this.solids[i].oneway && !this.solids[i].off && overlap(rc, this.solids[i])) return this.solids[i];
     for (i = 0; i < this.dyn.length; i++) if (!this.dyn[i].oneway && !this.dyn[i].off && obbMtv(this.dyn[i].o, rc)) return this.dyn[i];
+    for (i = 0; i < this.bodies.length; i++) if (this.bodies[i].alive && overlap(rc, this.bodies[i])) return this.bodies[i];     // loose bodies (and rockets) can be hugged too
     return null;
+  };
+
+  // loose bodies shove players out of themselves along the shortest way (a rocket flying into you carries you along; land on one and you stand on it)
+  Sim.prototype._pushBodies = function (p) {
+    for (var i = 0; i < this.bodies.length; i++) {
+      var b = this.bodies[i];
+      if (!b.alive || !overlap(p, b)) continue;
+      var ox = Math.min(p.x + p.w - b.x, b.x + b.w - p.x), oy = Math.min(p.y + p.h - b.y, b.y + b.h - p.y);
+      if (ox < oy) { p.x += p.x + p.w / 2 < b.x + b.w / 2 ? -ox : ox; p.vx = 0; }
+      else if (p.y + p.h / 2 < b.y + b.h / 2) { p.y -= oy; if (p.vy > 0) p.vy = 0; p.onGround = true; p.groundObj = b; }
+      else { p.y += oy; if (p.vy < 0) p.vy = 0; }
+    }
+    this._pushStatic(p);
   };
 
   // is the player's head against the underside of a horizontal conveyor?
@@ -1188,13 +1344,18 @@
       this._pushStatic(p);
     }
 
-    var rgo = p.onGround && p.groundObj;                              // standing on a loose body: it carries you
+    var rgo = (p.onGround && p.groundObj) || (p.wall && p.wallBody);   // standing on or hugging a loose body (an anvil, a rocket): it carries you
     if (rgo && rgo.isBody && rgo.alive) { p.x += rgo.dx; p.y += rgo.dy; }
+    if (p.wall && p.wallBody && p.wallBody.kin && p.wallBody.alive && ax === p.wall) { if (p.vy > 0) p.vy = 0; p.noGravT = Math.max(p.noGravT || 0, 0.03); }   // pressed against a rocket's flank you hang on and ride (jump to hop off)
 
     // slime contact
-    var stuck = false, floorStuck = false, stickN = null, stickG = null, iceZ = false;
+    var stuck = false, floorStuck = false, stickN = null, stickG = null, iceZ = false, inGoo = false;
     for (i = 0; i < this.zones.length; i++) {
       var z = this.zones[i];
+      if (z.coat === 'goo') {                                           // sinking in a slime block: slow, gloopy, weak hops, rides the block
+        if (inObb(z.o, p.x + p.w / 2, p.y + p.h * 0.6)) { inGoo = true; stuck = true; floorStuck = true; stickG = z.g; }
+        continue;
+      }
       if (z.coat === 'ice' || z.frozen) {                              // ice coat (or slime frozen by ice): slippery when you stand on it, never sticky
         m = obbMtv(z.o, p);
         if (m && m.ny < -0.5) iceZ = true;
@@ -1243,6 +1404,7 @@
     var ice = !!(gobj && gobj.kind === 'ice') || (iceZ && p.onGround);
 
     if (p.onGround) p.coyote = 0.1; else p.coyote = Math.max(0, p.coyote - dt);
+    if (inGoo) p.coyote = Math.max(p.coyote, 0.1);                    // you can always kick off from inside it
     if (p.wall !== 0 && !p.onGround) { p.wallT = 0.1; p.wallDir = p.wall; } else p.wallT = Math.max(0, p.wallT - dt);
 
     if (p.lockT <= 0 && !climbing) {
@@ -1294,18 +1456,21 @@
       if (hd < HOLE_R && hd > 0.01) { var pf = HOLE_PULL * (1 - hd / HOLE_R) * dt; pdx += hx / hd * pf; pdy += hy / hd * pf; }
     }
 
+    if (inGoo) { if (p.vy > GOO_SINK) p.vy = GOO_SINK; }
     this._wind(p, dt, 1);
     p.onGround = false; p.groundObj = null; p.carrier = null;
     this._mx(p, p.vx * dt + pdx, all);
     this._my(p, p.vy * dt + pdy, all);
     this._dyn(p);
     if (!p.alive) return;
+    this._pushBodies(p);
     if (p.onGround && p.groundObj && p.groundObj.crumble && p.groundObj.st === 0) { p.groundObj.st = 1; p.groundObj.tm = CRUMBLE_SHAKE; }
     if (stuck && stickG && !stickG.isStatic && !p.carrier) p.carrier = stickG;
 
     p.wall = 0; p.belt = null;
     var wl = this._probe(p, -1), wr = this._probe(p, 1);
     if (!p.onGround) { if (wl) p.wall = -1; else if (wr) p.wall = 1; }
+    p.wallBody = p.wall ? ((p.wall < 0 ? wl : wr).isBody ? (p.wall < 0 ? wl : wr) : null) : null;
     // a belt is a loop: top runs `dir`, the right end/face runs down for dir>0, the underside runs back, the left end/face runs up
     if (wl && wl.kind === 'conveyor') p.belt = { v: wl.vert ? -wl.vleft : wl.dir, side: -1 };   // we touch its right face / end
     else if (wr && wr.kind === 'conveyor') p.belt = { v: wr.vert ? wr.vleft : -wr.dir, side: 1 };  // we touch its left face / end
@@ -1400,7 +1565,7 @@
 
   var API = {
     TILE: TILE, COLS: COLS, ROWS: ROWS, W: W, H: H, PW: PW, PH: PH, PIECES: PIECES, FINISH: FINISH,
-    FALL_G: FALL_G, ANVIL_KILL: ANVIL_KILL, ANVIL_SIZE: ANVIL_SIZE, frozenMapFor: frozenMapFor, FAN_LEN: FAN_LEN, FAN_VMAX: FAN_VMAX, PORTAL_T: PORTAL_T, cellKey: cellKey, MAXFALL: MAXFALL, G: G,
+    FALL_G: FALL_G, ANVIL_KILL: ANVIL_KILL, ANVIL_SIZE: ANVIL_SIZE, frozenMapFor: frozenMapFor, GOO_SINK: GOO_SINK, ROCKET_R: ROCKET_R, ROCKET_DELAY: ROCKET_DELAY, ROCKET_V: ROCKET_V, rocketCells: rocketCells, FAN_LEN: FAN_LEN, FAN_VMAX: FAN_VMAX, PORTAL_T: PORTAL_T, cellKey: cellKey, MAXFALL: MAXFALL, G: G,
     GROUND_ACC: GROUND_ACC, GROUND_TURN: GROUND_TURN, GROUND_DRAG: GROUND_DRAG, AIR_ACC: AIR_ACC, AIR_TURN: AIR_TURN, AIR_DRAG: AIR_DRAG,
     FIXED_SOLID: FIXED_SOLID, FIXED_RESERVED: FIXED_RESERVED, SLIME_PAD: SLIME_PAD,
     dims: dims, cycleRot: cycleRot, makeOcc: makeOcc, stamp: stamp, canPlace: canPlace, snap: snap,
