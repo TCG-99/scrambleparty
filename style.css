@@ -147,3 +147,12 @@ html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 /* push button */
 .psh { width: 70px; height: 70px; flex: none; border-radius: 50%; border: 3px solid #ffd24a; background: #2b2410; color: #ffd24a; font: bold 13px sans-serif; touch-action: none; }
 .psh.on { background: #ffd24a; color: #2a2208; transform: scale(.94); }
+
+/* lobby: name button + edit box */
+.nmb { width: 70px; flex: none; border-radius: 14px; border: 2px solid #39406a; background: #151b3d; color: #c9d3ff; padding: 6px 4px; font: 600 12px sans-serif; display: flex; flex-direction: column; align-items: center; gap: 2px; touch-action: manipulation; }
+.nmb b { max-width: 62px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #fff; }
+.nmb span { font-size: 16px; }
+.modal { position: absolute; inset: 0; background: rgba(5,7,18,.8); display: grid; place-items: center; z-index: 20; padding: 16px; }
+.modal .mbox { background: #151b3d; border: 2px solid #39406a; border-radius: 18px; padding: 18px; width: min(420px, 100%); }
+
+.logo { display: block; width: min(300px, 70vw); max-height: 26vh; object-fit: contain; margin: 0 auto 6px; filter: drop-shadow(0 4px 10px rgba(0,0,0,.45)); }

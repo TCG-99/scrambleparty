@@ -12,7 +12,7 @@
   var el = document.createElement('div'); el.id = 'landing'; document.body.appendChild(el); document.body.classList.add('landing');
 
   function home() {
-    el.innerHTML = '<div class="lbox"><h1>' + esc(T('app.title')) + '</h1><p class="tag">' + esc(T('lobby.tagline')) + '</p>' +
+    el.innerHTML = '<div class="lbox"><img class="logo" src="assets/logo.svg" alt="' + esc(T('app.title')) + '"><p class="tag">' + esc(T('lobby.tagline')) + '</p>' +
       '<button id="lhost" class="lbtn primary"><b>' + esc(T('landing.host')) + '</b><small>' + esc(T('landing.hostSub')) + '</small></button>' +
       '<button id="ljoin" class="lbtn"><b>' + esc(T('landing.join')) + '</b><small>' + esc(T('landing.joinSub')) + '</small></button>' +
       (ios && !standalone ? '<p class="tip">' + esc(T('landing.iosTip')) + '</p>' : '') + '</div>';

@@ -18,6 +18,15 @@
   var pieces = [], occ = U.makeOcc([]), layout = U.buildLayout([]);
   var pool = [], pickDone = null, placeDone = null, placeWarned = false;
   var sim = new U.Sim();
+  // the lobby is a little playground: everybody who has joined can run around while waiting
+  var LOBBY_PIECES = [
+    { id: 1, type: 'plank5', gx: 7, gy: 19, r: 0, owner: 0 }, { id: 2, type: 'plank5', gx: 12, gy: 19, r: 0, owner: 0 },
+    { id: 3, type: 'plank5', gx: 21, gy: 19, r: 0, owner: 0 }, { id: 4, type: 'plank5', gx: 26, gy: 19, r: 0, owner: 0 }, { id: 5, type: 'plank3', gx: 30, gy: 19, r: 0, owner: 0 },   // floor, with a 4-tile gap to jump
+    { id: 6, type: 'plank5', gx: 9, gy: 16, r: 0, owner: 0 }, { id: 7, type: 'ladder', gx: 8, gy: 16, r: 0, owner: 0 },                                                          // ladder up to a ledge
+    { id: 8, type: 'plank5', gx: 14, gy: 13, r: 0, owner: 0 }, { id: 9, type: 'plank3', gx: 19, gy: 10, r: 0, owner: 0 },                                                      // stairs of platforms
+    { id: 10, type: 'conveyor', gx: 22, gy: 18, r: 0, owner: 0 }, { id: 11, type: 'plank5', gx: 27, gy: 15, r: 0, owner: 0 }
+  ];
+  var lobbySim = new U.Sim(), lobbyReady = false, lobbyAcc = 0, lobbyGone = {};
   var runState = 'count', runT = 0, runTime = 0, finishCd = null, endT = 0, acc = 0, lastResult = null;
   var particles = [], toasts = [], buttons = [], shake = 0, clock = 0, winner = null;
   var rings = [], fading = [], fadeLayout = null;
@@ -204,6 +213,12 @@
       var roll = Math.random();
       picks[picks.length - 1 - b] = roll < 0.5 - bigger ? bombs[0] : roll < 0.85 ? bombs[1] : bombs[2];
     }
+    var np = picks.filter(function (t) { return t === 'portal'; }).length;     // a lone portal does nothing: a table with one gets a second
+    if (np === 1) {
+      for (var pi = picks.length - 1; pi >= guaranteed; pi--) if (!/^bomb/.test(picks[pi]) && picks[pi] !== 'portal') { picks[pi] = 'portal'; np = 2; break; }
+      for (pi = picks.length - 1; np === 1 && pi >= guaranteed; pi--) if (picks[pi] !== 'portal') { picks[pi] = 'portal'; np = 2; }      // no plain slot left: it takes a bomb's
+      if (np === 1) picks.push('portal');
+    }
     var bag = shuffle(shapes.slice());                                   // resolve each shaped-platform slot, avoiding repeats while we can
     picks = picks.map(function (t) { if (t !== SHAPE_SLOT) return t; if (!bag.length) bag = shuffle(shapes.slice()); return bag.pop(); });
     return shuffle(picks).map(function (t, i) { return { oid: i + 1, type: t, by: null, slime: Math.random() < SLIME_CHANCE ? U.randomSlimeCell(t) : null }; });
@@ -328,7 +343,7 @@
       if (!g.jammed.length) return;
       toast(T(g.hasWorld ? 'toast.groundLocked' : 'toast.jammed'), '#ffd166');
     });
-    act.forEach(function (p) { p.input = { ax: 0, jump: false }; p.giveHeld = false; p.giveT = 0; });
+    act.forEach(function (p) { p.input = { ax: 0, jump: false }; p.giveHeld = false; p.giveT = 0; p.jumpPulse = false; p.pushPulse = false; });
     runState = 'count'; runT = 3; runTime = 0; finishCd = null; acc = 0; endT = 0; lastResult = null;
     setPhase('run', 0);
   }
@@ -373,7 +388,18 @@
   function handleEvents() {
     var ev = sim.events; sim.events = [];
     ev.forEach(function (e) {
+      if (e.body) {                                                      // loose objects (anvils): dust, sparks and a little shake
+        if (e.type === 'thud') { burst(e.x, e.y + 14, '#b9c0d4', 10); shake = Math.max(shake, e.v > 500 ? 6 : 3); }
+        else if (e.type === 'crushed' || e.type === 'swallowed') burst(e.x, e.y, '#8d97ad', 14);
+        else if (e.type === 'bounce') burst(e.x, e.y + 12, '#3ddc84', 8);
+        else if (e.type === 'dash') burst(e.x, e.y, '#7fe3ff', 8);
+        else if (e.type === 'cannon') { burst(e.x, e.y, '#ffe27a', 12); shake = Math.max(shake, 4); }
+        else if (e.type === 'portal-in' || e.type === 'portal-out') burst(e.x, e.y, e.type === 'portal-in' ? '#ff9a3c' : '#3cb4ff', 12);
+        else if (e.type === 'portal-open') [e.a, e.b].forEach(function (ix, n) { var po = sim.portals[ix]; if (po && po.o) burst(po.o.cx, po.o.cy, n ? '#3cb4ff' : '#ff9a3c', 16); });
+        return;
+      }
       var p = byId[e.id]; if (!p) return;
+      if (e.type === 'portal-in' || e.type === 'portal-out') { burst(e.x, e.y, e.type === 'portal-in' ? '#ff9a3c' : '#3cb4ff', 12); if (e.type === 'portal-out') rumble(p, 0.15, 0.1, 80); return; }
       if (e.type === 'death' && e.cause === 'giveup') {
         burst(e.x, e.y, p.color, 14); send(p, { t: 'died' }); rumble(p, 0.2, 0.3, 120); toast(T('toast.gaveUp', { name: p.name }), '#c9d3ff');
       } else if (e.type === 'death') {
@@ -433,7 +459,7 @@
       p.input = { ax: g.ax, jump: g.jump };
       p.stick = { x: g.sx, y: g.sy };
       p.giveHeld = g.give; if (!g.give) p.giveT = 0;
-      if (phase === 'lobby') { if (g.start && players.some(function (q) { return q.connected; })) startGame(); }
+      if (phase === 'lobby') { if (g.rot || g.back) p.pushPulse = true; if (g.start && players.some(function (q) { return q.connected; })) startGame(); }
       else if (phase === 'score') { if (g.ok || g.start) afterScore(); }
       else if (phase === 'gameover') { if (g.ok || g.start) backToLobby(); }
       else if (phase === 'pick' && p.active && !p.pickedOid) {
@@ -452,6 +478,50 @@
   }
   function rumble(p, strong, weak, ms) { if (p && p.pad && p.rumble) p.rumble(strong, weak, ms); }
 
+  // what every player is pressing right now (phones: repeated state, with taps that were shorter than a step still counted)
+  function buildInputs() {
+    var inputs = {};
+    players.forEach(function (p) {
+      var inp = p.connected ? p.input : { ax: 0, jump: false };
+      if (p.connected && !p.kbd && !p.pad && (inp.ax || inp.jump) && p.inAt && Date.now() - p.inAt > 1200) inp = p.input = { ax: 0, jump: false };   // a held key stops repeating when the phone dies: let go
+      inputs[p.id] = p.jumpPulse ? { ax: inp.ax, jump: true } : inp;
+      if (p.pushPulse) inputs[p.id] = Object.assign({}, inputs[p.id], { push: true });
+    });
+    return inputs;
+  }
+  // one-shot presses (jump taps, shoves) are used up by the first sim step of the frame
+  function clearPulses(inputs) {
+    players.forEach(function (p) {
+      if (p.jumpPulse) { p.jumpPulse = false; if (!p.input.jump) inputs[p.id] = p.input; }
+      if (p.pushPulse) { p.pushPulse = false; inputs[p.id] = Object.assign({}, inputs[p.id], { push: false }); }
+    });
+  }
+
+  /* ---------------- lobby playground ---------------- */
+  function lobbyPlayers() { return players.filter(function (p) { return p.connected; }); }
+  function lobbySync() {
+    if (!lobbyReady) { lobbySim.setup(LOBBY_PIECES, []); lobbyReady = true; }
+    var want = {}; lobbyPlayers().forEach(function (p) { want[p.id] = true; if (!lobbySim.players.some(function (q) { return q.id === p.id; })) lobbySim.addPlayer(p.id); });
+    lobbySim.players.slice().forEach(function (q) { if (!want[q.id]) lobbySim.removePlayer(q.id); });
+  }
+  function lobbyUpdate(dt) {
+    lobbySync();
+    lobbyAcc += dt;
+    var inputs = buildInputs(), first = true;
+    while (lobbyAcc >= FIX) { lobbySim.step(FIX, inputs); lobbyAcc -= FIX; if (first) { first = false; clearPulses(inputs); } }
+    lobbySim.events.splice(0).forEach(function (e) {
+      var p = byId[e.id]; if (!p || e.body) return;
+      if (e.type === 'death') { burst(e.x, e.y, p.color, 22); rumble(p, 0.4, 0.3, 140); }
+      else if (e.type === 'finish') { burst(e.x, e.y, '#f2c94c', 30); rumble(p, 0.3, 0.8, 240); toast(T('lobby.reached', { name: p.name }), p.color); }
+      else if (e.type === 'push') { burst(e.tx - e.dir * 10, e.ty, '#ffe08a', 12); var tp = byId[e.to]; if (tp) rumble(tp, 0.5, 0.3, 120); }
+    });
+    lobbySim.players.forEach(function (sp) {                              // fall, get hit or reach the flag: back to the start after a moment
+      if (sp.alive && !sp.finished) { lobbyGone[sp.id] = 0; return; }
+      lobbyGone[sp.id] = (lobbyGone[sp.id] || 0) + dt;
+      if (lobbyGone[sp.id] > (sp.finished ? 1.6 : 1.0)) { lobbyGone[sp.id] = 0; lobbySim.respawn(sp); }
+    });
+  }
+
   function update(dt) {
     clock += dt; shake = Math.max(0, shake - dt * 30);
     particles = particles.filter(function (p) {
@@ -463,7 +533,8 @@
     applyKeyboard();
     applyGamepads(dt);
 
-    if (phase === 'pick') {
+    if (phase === 'lobby') lobbyUpdate(dt);
+    else if (phase === 'pick') {
       phaseT -= dt;
       var act = active().filter(present);
       if (act.length && act.every(function (p) { return p.pickedOid; })) { if (pickDone === null) pickDone = 0.8; }
@@ -491,15 +562,8 @@
       } else if (runState === 'go') {
         runTime += dt;
         acc += dt;
-        var inputs = {};
-        players.forEach(function (p) {
-          var inp = p.connected ? p.input : { ax: 0, jump: false };
-          if (p.connected && !p.kbd && !p.pad && (inp.ax || inp.jump) && p.inAt && Date.now() - p.inAt > 1200) inp = p.input = { ax: 0, jump: false };   // a held key stops repeating when the phone dies: let go
-          inputs[p.id] = p.jumpPulse ? { ax: inp.ax, jump: true } : inp;
-          if (p.pushPulse) inputs[p.id] = Object.assign({}, inputs[p.id], { push: true });
-        });
-        var firstStep = true;
-        while (acc >= FIX) { sim.step(FIX, inputs); acc -= FIX; if (firstStep) { firstStep = false; players.forEach(function (p) { if (p.jumpPulse) { p.jumpPulse = false; if (!p.input.jump) inputs[p.id] = p.input; } if (p.pushPulse) { p.pushPulse = false; inputs[p.id] = Object.assign({}, inputs[p.id], { push: false }); } }); } }
+        var inputs = buildInputs(), firstStep = true;
+        while (acc >= FIX) { sim.step(FIX, inputs); acc -= FIX; if (firstStep) { firstStep = false; clearPulses(inputs); } }
 
         sim.players.forEach(function (sp) {                       // hold-to-give-up: a full ring ends your run
           var gp = byId[sp.id];
@@ -572,70 +636,68 @@
     return base + '?join=' + hostId;
   }
 
+  var logoImg = new Image(); logoImg.src = 'assets/logo.svg';
   function drawLobby() {
-    ctx.fillStyle = 'rgba(8,10,24,.8)'; ctx.fillRect(0, 0, W, H);
-    txt(T('app.title').toUpperCase(), W / 2, 84, 62, '#f2c94c', 'center', true);
-    txt(T('lobby.tagline'), W / 2, 118, 20, '#c9d3ff');
+    // the arena (drawn in draw()) is the star: only a thin dimming, and compact panels in the corners above where anyone can reach
+    ctx.fillStyle = 'rgba(8,10,24,.35)'; ctx.fillRect(0, 0, W, H);
+    if (logoImg.complete && logoImg.naturalWidth) { var lw = 270, lh = lw * 1024 / 1536; ctx.drawImage(logoImg, W / 2 - lw / 2, -6, lw, lh); }
+    else txt(T('app.title').toUpperCase(), W / 2, 84, 54, '#f2c94c', 'center', true);
+    txt(T('lobby.playHint'), W / 2, 184, 17, '#e6ebff', 'center', true);
 
-    panel(60, 150, 470, 520);
-    txt(T('lobby.joinTitle'), 295, 190, 24, '#fff');
+    // join panel (left)
+    panel(14, 14, 236, 292);
+    txt(T('lobby.joinTitle'), 132, 40, 18, '#fff');
     var url = joinUrl();
     if (peerState === 'error') {
-      txt(T('lobby.peerError', { err: peerErr }), 295, 300, 18, '#ff8a8a');
-      txt(T('lobby.needNet'), 295, 330, 16, '#c9d3ff');
+      txt(T('lobby.peerError', { err: peerErr }), 132, 120, 13, '#ff8a8a');
+      txt(T('lobby.needNet'), 132, 144, 13, '#c9d3ff');
     } else if (peerState === 'connecting') {
-      txt(T('lobby.connecting'), 295, 330, 20, '#c9d3ff');
+      txt(T('lobby.connecting'), 132, 150, 16, '#c9d3ff');
     } else if (!url) {
-      txt(T('lobby.localhost1'), 295, 270, 17, '#ffd08a');
-      txt(T('lobby.localhost2'), 295, 294, 17, '#ffd08a');
-      txt(T('lobby.localhost3'), 295, 330, 16, '#c9d3ff');
-      txt(T('lobby.localhost4'), 295, 352, 16, '#c9d3ff');
-      button(145, 380, 300, 48, T('lobby.setWifi'), function () {
+      txt(T('lobby.localhost1'), 132, 90, 12, '#ffd08a'); txt(T('lobby.localhost2'), 132, 106, 12, '#ffd08a');
+      txt(T('lobby.localhost3'), 132, 130, 11, '#c9d3ff'); txt(T('lobby.localhost4'), 132, 145, 11, '#c9d3ff');
+      button(42, 170, 180, 40, T('lobby.setWifi'), function () {
         var v = prompt(T('lobby.wifiPrompt'), lanIp || '');
         if (v != null) { lanIp = v.trim(); localStorage.setItem('uch_lan', lanIp); }
       }, '#c9831f');
     } else {
-      drawQR(url, 155, 205, 280);
-      txt(T('lobby.code'), 295, 520, 15, '#9fb0ea');
-      ctx.font = 'bold 64px "Trebuchet MS", "Segoe UI", sans-serif'; ctx.textAlign = 'center';
-      var cw2 = 52, cx0 = 295 - (hostId.length - 1) * cw2 / 2;
-      for (var ci = 0; ci < hostId.length; ci++) { ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText(hostId[ci], cx0 + ci * cw2, 585); ctx.fillStyle = '#f2c94c'; ctx.fillText(hostId[ci], cx0 + ci * cw2, 585); }
-      txt(T('lobby.orCode'), 295, 622, 13, '#c9d3ff');
-      txt(url.replace(/^https?:\/\//, '').replace(/\?.*$/, ''), 295, 642, 13, '#9fb0ea');
-      txt(T('lobby.scan'), 295, 662, 14, '#7b84a8');
+      drawQR(url, 42, 52, 180);
+      ctx.font = 'bold 40px "Trebuchet MS", "Segoe UI", sans-serif'; ctx.textAlign = 'center';
+      var cw2 = 34, cx0 = 132 - (hostId.length - 1) * cw2 / 2;
+      for (var ci = 0; ci < hostId.length; ci++) { ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.strokeText(hostId[ci], cx0 + ci * cw2, 270); ctx.fillStyle = '#f2c94c'; ctx.fillText(hostId[ci], cx0 + ci * cw2, 270); }
+      txt(T('lobby.orCode'), 132, 244, 12, '#c9d3ff');
+      txt(url.replace(/^https?:\/\//, '').replace(/\?.*$/, ''), 132, 294, 11, '#9fb0ea');
     }
 
-    panel(560, 150, 660, 520);
-    txt(T('lobby.players', { n: players.filter(function (p) { return p.connected; }).length }), 890, 190, 24, '#fff');
-    var shown = players.slice(0, 16);
+    // players, target score and START (right, under the full-screen button)
+    var px = 1010, pw = 256, py = 58, conn = players.filter(function (p) { return p.connected; }).length;
+    var shown = players.slice(0, 7), rows = Math.max(2, shown.length), ey = py + 50 + rows * 31 + (players.length > 7 || (U.pad && U.pad.supported && !padPlayers().length) ? 18 : 0);
+    panel(px, py, pw, ey - py + 96);
+    txt(T('lobby.players', { n: conn }), px + pw / 2, py + 26, 18, '#fff');
     shown.forEach(function (p, i) {
-      var col = i % 2, row = (i / 2) | 0, x = 585 + col * 320, y = 210 + row * 38;
-      ctx.fillStyle = p.connected ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.03)'; R.rr(ctx, x, y, 300, 32, 8); ctx.fill();
-      if (!R.drawFace(ctx, p.skin, x + 19, y + 17, 38)) { ctx.fillStyle = p.color; R.rr(ctx, x + 8, y + 6, 14, 20, 4); ctx.fill(); }
-      txt(p.name, x + 40, y + 22, 17, p.connected ? '#fff' : '#7b84a8', 'left');
+      var x = px + 10, y = py + 38 + i * 31;
+      ctx.fillStyle = p.connected ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.03)'; R.rr(ctx, x, y, pw - 20, 27, 8); ctx.fill();
+      if (!R.drawFace(ctx, p.skin, x + 15, y + 14, 30)) { ctx.fillStyle = p.color; R.rr(ctx, x + 6, y + 5, 12, 17, 4); ctx.fill(); }
+      txt(p.name, x + 34, y + 19, 15, p.connected ? '#fff' : '#7b84a8', 'left');
       var nw = ctx.measureText(p.name).width, dc = p.connected ? '#9fb0ea' : '#566';
-      R.deviceIcon(ctx, kindOf(p), x + 40 + nw + 16, y + 17, 18, dc);
+      R.deviceIcon(ctx, kindOf(p), x + 34 + nw + 14, y + 14, 15, dc);
       if (!p.kbd && !p.pad && p.connected && p.rtt) {                    // phones: live round-trip time (green fast, red slow or relayed)
         var pc2 = p.rtt > 120 || p.route === 'relay' ? '#ff8a80' : p.rtt > 60 ? '#f2c94c' : '#7be0a0';
-        txt(Math.round(p.rtt) + ' ms' + (p.route === 'relay' ? ' relay' : ''), x + 292, y + 21, 13, pc2, 'right');
+        txt(Math.round(p.rtt) + ' ms' + (p.route === 'relay' ? ' relay' : ''), x + pw - 26, y + 18, 11, pc2, 'right');
       }
       if (p.kbd || p.pad) {                                              // local players: click/tap the row to change the nickname
-        R.drawPencil(ctx, x + 40 + nw + 42, y + 17, 15, 'rgba(159,176,234,.6)');
-        buttons.push({ x: x, y: y, w: 300, h: 32, fn: function () { renameLocal(p); } });
+        R.drawPencil(ctx, x + 34 + nw + 36, y + 14, 13, 'rgba(159,176,234,.6)');
+        buttons.push({ x: x, y: y, w: pw - 20, h: 27, fn: function () { renameLocal(p); } });
       }
     });
-    if (players.length > 16) txt(T('lobby.more', { n: players.length - 16 }), 890, 520, 16, '#9fb0ea');
-    if (!players.length) txt(T('lobby.waiting'), 890, 330, 20, '#7b84a8');
-    if (U.pad && U.pad.supported) {
-      if (!padPlayers().length) txt(T('lobby.padHint'), 890, 540, 14, '#7b84a8');
-      else txt(T('lobby.padHelp'), 890, 540, 12, '#7b84a8');
-    }
-
-    txt(T('lobby.target'), 700, 600, 18, '#c9d3ff');
-    button(790, 578, 40, 36, '-', function () { target = Math.max(20, target - 10); }, '#39406a');
-    txt(String(target), 865, 604, 26, '#f2c94c');
-    button(900, 578, 40, 36, '+', function () { target = Math.min(200, target + 10); }, '#39406a');
-    button(1000, 570, 190, 52, T('lobby.start'), startGame, '#2fb36e');
+    if (!players.length) txt(T('lobby.waiting'), px + pw / 2, py + 80, 15, '#7b84a8');
+    if (players.length > 7) txt(T('lobby.more', { n: players.length - 7 }), px + pw / 2, ey - 8, 13, '#9fb0ea');
+    else if (U.pad && U.pad.supported && !padPlayers().length) txt(T('lobby.padHint'), px + pw / 2, ey - 8, 11, '#7b84a8');
+    txt(T('lobby.target'), px + 70, ey + 26, 14, '#c9d3ff');
+    button(px + 128, ey + 6, 32, 28, '-', function () { target = Math.max(20, target - 10); }, '#39406a');
+    txt(String(target), px + 184, ey + 27, 20, '#f2c94c');
+    button(px + 206, ey + 6, 32, 28, '+', function () { target = Math.min(200, target + 10); }, '#39406a');
+    button(px + 20, ey + 44, pw - 40, 38, T('lobby.start'), startGame, '#2fb36e');
   }
 
   function drawPickScreen() {
@@ -717,7 +779,7 @@
       if (!p.piece || p.placed) return;
       var s = U.snap(p.piece.type, p.r, p.cx, p.cy), ok = canPlaceNow(p.piece.type, s.gx, s.gy, p.r);
       var d = U.dims(PIECES[p.piece.type], p.r), isCoat = U.isCoat(p.piece.type), isSlime = isCoat && PIECES[p.piece.type].coat === 'slime';
-      R.drawPiece(ctx, { type: p.piece.type, gx: s.gx, gy: s.gy, r: p.r, color: p.color, slime: p.piece.slime }, clock, { alpha: ok ? 0.75 : 0.35, ghost: true });
+      R.drawPiece(ctx, { type: p.piece.type, gx: s.gx, gy: s.gy, r: p.r, color: p.color, slime: p.piece.slime }, clock, { alpha: ok ? 0.75 : 0.35, ghost: true, frozen: isSlime ? U.frozenMapFor(pieces, p.piece.type, s.gx, s.gy, p.r) : null });
       if (isCoat && PIECES[p.piece.type].single && d.w > 1) {          // strips: show which cells would stay (the rest are ignored)
         var vc = U.coatValidCells(pieces, p.piece.type, s.gx, s.gy, p.r), good = {};
         vc.forEach(function (cl) { good[cl[0] + ',' + cl[1]] = 1; });
@@ -754,13 +816,14 @@
     ctx.save();
     if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     // while building, show every group at rest (slime is placed against that pose); while running, use the sim's clock
-    var running = (phase === 'run' || phase === 'score') && sim.layout;
-    var tWorld = running ? sim.t : clock, poseT = running ? null : 0, L = running ? sim.layout : layout;
+    var inLobby = phase === 'lobby' && lobbyReady, ws = inLobby ? lobbySim : sim, wp = inLobby ? LOBBY_PIECES : pieces;
+    var running = ((phase === 'run' || phase === 'score') && sim.layout) || inLobby;
+    var tWorld = running ? ws.t : clock, poseT = running ? null : 0, L = running ? ws.layout : layout;
     R.drawBase(ctx, clock);
-    pieces.forEach(function (pc) { R.drawPiece(ctx, pc, tWorld, { layout: L, poseT: poseT, sim: running ? sim : null }); });
+    wp.forEach(function (pc) { R.drawPiece(ctx, pc, tWorld, { layout: L, poseT: poseT, sim: running ? ws : null }); });
     fading.forEach(function (f) { R.drawPiece(ctx, f.pc, clock, { layout: fadeLayout, poseT: 0, alpha: Math.max(0, f.ttl / 0.7) * 0.8, noRing: true, noDot: true }); });
     R.drawLinks(ctx, L, tWorld, poseT);
-    if (running) R.drawFlames(ctx, sim, tWorld);
+    if (running) { R.drawFlames(ctx, ws, tWorld); R.drawFans(ctx, ws, tWorld); }
     rings.forEach(function (g) {
       ctx.save(); ctx.globalAlpha = Math.max(0, 1 - g.t / 0.6);
       ctx.fillStyle = 'rgba(255,200,110,.35)'; ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, 7); ctx.fill();
@@ -768,10 +831,10 @@
       ctx.restore();
     });
 
-    if (phase === 'run') {
-      sim.arrows.forEach(function (a) { R.drawArrow(ctx, a); });
-      sim.players.forEach(function (sp) {
-        var p = byId[sp.id];
+    if (phase === 'run' || inLobby) {
+      ws.arrows.forEach(function (a) { R.drawArrow(ctx, a); });
+      ws.players.forEach(function (sp) {
+        var p = byId[sp.id]; if (!p) return;
         if (sp.alive && !sp.finished && !sp.cannon) R.drawPlayer(ctx, sp, p.color, p.name, { skin: p.skin });
         if (sp.alive && !sp.finished && p.giveT > 0.05) R.drawGiveUp(ctx, sp.x + sp.w + 17, sp.y + 14, Math.min(1, p.giveT / GIVE_HOLD), p.color);
       });
@@ -1006,9 +1069,9 @@
       keys[k] = true;
       var kb = players.filter(function (p) { return p.kbd; })[0];
       if (k === 't' && phase === 'lobby' && !kb) { addPlayer('kbd-local', savedName('uch_nm_kbd') || T('name.kbd'), null, true); }
-      else if ((k === ' ' || k === 'Enter') && phase === 'lobby' && players.some(function (p) { return p.connected; })) startGame();
+      else if (k === 'Enter' && phase === 'lobby' && players.some(function (p) { return p.connected; })) startGame();
       else if ((k === ' ' || k === 'Enter') && phase === 'score') afterScore();
-      else if (kb && phase === 'run' && (k === 'x' || k === 'Shift')) kb.pushPulse = true;
+      else if (kb && (phase === 'run' || phase === 'lobby') && (k === 'x' || k === 'Shift')) kb.pushPulse = true;
       else if (kb && phase === 'place') { if (k === 'r') doRotate(kb); if (k === 'Enter') doPlace(kb); }
       else if (kb && phase === 'pick' && /^[1-9]$/.test(k)) {
         var rem = pool.filter(function (o) { return !o.by; }), o = rem[+k - 1];
@@ -1034,5 +1097,5 @@
     occ = U.makeOcc(pieces); layout = U.buildLayout(pieces);
     uid = Math.max.apply(null, [uid].concat(pieces.map(function (p) { return p.id; })));
   }
-  window.__uchHost = { dbgOffers: function () { return remainingOffers(); }, dbgSetPhaseT: function (v) { phaseT = v; }, dbgPeerReady: function () { peerState = 'ready'; }, get hostId() { return hostId; }, dbgSetPieces: dbgSetPieces, dbgStartRun: function () { startRun(); }, dbgForceRunGo: function () { runT = 0; }, dbgBuildPool: function (n, g) { return buildPool(n, g).map(function (o) { return o.type; }); }, get giveUps() { return giveUps; }, dbgMsg: function (id, m) { var r = onMsg(null, id ? byId[id] : null, m); return r ? r.id : null; }, dbgPlace: function (type, gx, gy, r) { var k = players.filter(function (q) { return q.kbd; })[0]; k.piece = { type: type }; k.placed = false; k.r = r || 0; var d = U.dims(PIECES[type], k.r); k.cx = (gx + d.w / 2) * TILE; k.cy = (gy + d.h / 2) * TILE; doPlace(k); return k.placed; }, players: players, get phase() { return phase; }, get pieces() { return pieces; }, get pool() { return pool; }, get sim() { return sim; }, get layout() { return layout; } }; // handy for debugging in the console
+  window.__uchHost = { get lobbySim() { return lobbySim; }, dbgOffers: function () { return remainingOffers(); }, dbgSetPhaseT: function (v) { phaseT = v; }, dbgPeerReady: function () { peerState = 'ready'; }, get hostId() { return hostId; }, dbgSetPieces: dbgSetPieces, dbgStartRun: function () { startRun(); }, dbgForceRunGo: function () { runT = 0; }, dbgBuildPool: function (n, g) { return buildPool(n, g).map(function (o) { return o.type; }); }, get giveUps() { return giveUps; }, dbgMsg: function (id, m) { var r = onMsg(null, id ? byId[id] : null, m); return r ? r.id : null; }, dbgPlace: function (type, gx, gy, r) { var k = players.filter(function (q) { return q.kbd; })[0]; k.piece = { type: type }; k.placed = false; k.r = r || 0; var d = U.dims(PIECES[type], k.r); k.cx = (gx + d.w / 2) * TILE; k.cy = (gy + d.h / 2) * TILE; doPlace(k); return k.placed; }, players: players, get phase() { return phase; }, get pieces() { return pieces; }, get pool() { return pool; }, get sim() { return sim; }, get layout() { return layout; } }; // handy for debugging in the console
 })();

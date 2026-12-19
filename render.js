@@ -16,13 +16,9 @@
     var g = o && o.layout ? o.layout.groupOf[pc.id] : null;
     return g ? U.poseOf(g, o.poseT != null ? o.poseT : t) : null;
   }
-  // the four plates of a Ferris wheel: where each one is right now (translation from its own rest spot)
-  function orbitOffsets(o, pc, t) {
-    var g = o && o.layout ? o.layout.groupOf[pc.id] : null, tt = o && o.poseT != null ? o.poseT : t, out = [], k;
-    var spinning = g && g.motor === pc && !g.isStatic;
-    for (k = 0; k < 4; k++) out.push(spinning ? U.poseOf({ motor: pc, isStatic: false, orbitK: k }, tt) : (g ? U.poseOf(g, tt) : { tx: 0, ty: 0 }));
-    return out;
-  }
+  // the four plates of a Ferris wheel: each one has its own group, so it is posed (and may be glued) on its own
+  function plateGroup(o, pc, k) { return o && o.layout && o.layout.plateGroups && o.layout.plateGroups[pc.id] ? o.layout.plateGroups[pc.id][k] : null; }
+  function platePose(o, pc, k, t) { var g = plateGroup(o, pc, k); return g ? U.poseOf(g, o.poseT != null ? o.poseT : t) : null; }
   function applyCtx(ctx, pose) {
     if (!pose) return;
     ctx.translate(pose.tx, pose.ty);
@@ -64,48 +60,117 @@
     ctx.restore();
   }
 
-  /* ---------- slime ---------- */
-  function slimeCell(ctx, c, r, t, alpha) {
-    var x = c * TILE, y = r * TILE, seed = (c * 7 + r * 13) % 11;
+  function anvilShape(ctx, x, y) {
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = 'rgba(0,0,0,.28)'; rr(ctx, 4, 26, 24, 4, 2); ctx.fill();                       // base
+    var g = ctx.createLinearGradient(0, 4, 0, 28); g.addColorStop(0, '#8d97ad'); g.addColorStop(0.5, '#4b5368'); g.addColorStop(1, '#2d3344');
+    ctx.fillStyle = g; ctx.strokeStyle = '#1b2030'; ctx.lineWidth = 2; ctx.beginPath();
+    ctx.moveTo(2, 6); ctx.lineTo(26, 6); ctx.quadraticCurveTo(31, 6, 31, 11); ctx.lineTo(24, 14);                // horn + face
+    ctx.lineTo(20, 14); ctx.lineTo(21, 21); ctx.lineTo(26, 23); ctx.lineTo(26, 28); ctx.lineTo(6, 28); ctx.lineTo(6, 23); ctx.lineTo(11, 21); ctx.lineTo(12, 14);
+    ctx.lineTo(6, 14); ctx.quadraticCurveTo(2, 12, 2, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(5, 8, 18, 2);
+    ctx.fillStyle = '#e8c85a'; ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('16t', 16, 26);   // the classic weight
+    ctx.restore();
+  }
+
+  /* ---------- coats (slime / ice / spikes) ----------
+   * Neighbouring cells of the same coat melt into one surface: `nb` says which sides (u, d, l, r) continue into another coat cell.
+   * Only the free sides get an outline, rounded corners or drips/spikes. */
+  function coatBlob(ctx, x, y, nb, pad, rad, fill, stroke, lw) {
+    var x0 = nb.l ? x : x - pad, x1 = nb.r ? x + TILE : x + TILE + pad, y0 = nb.u ? y : y - pad, y1 = nb.d ? y + TILE : y + TILE + pad;
+    var tl = nb.u || nb.l ? 0 : rad, tr = nb.u || nb.r ? 0 : rad, br = nb.d || nb.r ? 0 : rad, bl = nb.d || nb.l ? 0 : rad, H2 = Math.PI / 2;
+    if (fill) {
+      ctx.fillStyle = fill; ctx.beginPath();
+      ctx.moveTo(x0 + tl, y0); ctx.lineTo(x1 - tr, y0); if (tr) ctx.arc(x1 - tr, y0 + tr, tr, -H2, 0);
+      ctx.lineTo(x1, y1 - br); if (br) ctx.arc(x1 - br, y1 - br, br, 0, H2);
+      ctx.lineTo(x0 + bl, y1); if (bl) ctx.arc(x0 + bl, y1 - bl, bl, H2, Math.PI);
+      ctx.lineTo(x0, y0 + tl); if (tl) ctx.arc(x0 + tl, y0 + tl, tl, Math.PI, Math.PI + H2);
+      ctx.closePath(); ctx.fill();
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.lineCap = 'round'; ctx.beginPath();
+      if (!nb.u) { ctx.moveTo(x0 + tl, y0); ctx.lineTo(x1 - tr, y0); }
+      if (!nb.r) { ctx.moveTo(x1, y0 + tr); ctx.lineTo(x1, y1 - br); }
+      if (!nb.d) { ctx.moveTo(x1 - br, y1); ctx.lineTo(x0 + bl, y1); }
+      if (!nb.l) { ctx.moveTo(x0, y1 - bl); ctx.lineTo(x0, y0 + tl); }
+      if (tl) { ctx.moveTo(x0, y0 + tl); ctx.arc(x0 + tl, y0 + tl, tl, Math.PI, Math.PI + H2); }
+      if (tr) { ctx.moveTo(x1 - tr, y0); ctx.arc(x1 - tr, y0 + tr, tr, -H2, 0); }
+      if (br) { ctx.moveTo(x1, y1 - br); ctx.arc(x1 - br, y1 - br, br, 0, H2); }
+      if (bl) { ctx.moveTo(x0 + bl, y1); ctx.arc(x0 + bl, y1 - bl, bl, H2, Math.PI); }
+      ctx.stroke();
+    }
+  }
+  var NONE = {};
+  function slimeCell(ctx, c, r, t, alpha, nb, frozen) {
+    var x = c * TILE, y = r * TILE, seed = (c * 7 + r * 13) % 11; nb = nb || NONE;
     ctx.save();
     if (alpha != null) ctx.globalAlpha *= alpha;
-    ctx.fillStyle = 'rgba(70,205,60,.62)'; rr(ctx, x - 3, y - 3, TILE + 6, TILE + 6, 11); ctx.fill();
-    ctx.strokeStyle = 'rgba(190,255,150,.95)'; ctx.lineWidth = 2; rr(ctx, x - 3, y - 3, TILE + 6, TILE + 6, 11); ctx.stroke();
+    if (frozen) {                                                     // slime caught in ice: pale, hard, with glints and little icicles
+      coatBlob(ctx, x, y, nb, 3, 11, 'rgba(120,225,205,.66)', 'rgba(235,255,252,.98)', 2);
+      ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.5; ctx.beginPath();
+      ctx.moveTo(x + 6 + seed % 4, y + 24); ctx.lineTo(x + 15, y + 9); ctx.lineTo(x + 24, y + 17); ctx.moveTo(x + 15, y + 9); ctx.lineTo(x + 17, y + 24); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.beginPath(); ctx.arc(x + 8, y + 7, 2, 0, 7); ctx.fill();
+      if (!nb.d) {
+        ctx.fillStyle = 'rgba(205,250,245,.95)';
+        for (var q = 0; q < 2; q++) { var ix = x + 9 + q * 14 + (seed % 3); ctx.beginPath(); ctx.moveTo(ix - 3, y + TILE + 1); ctx.lineTo(ix + 3, y + TILE + 1); ctx.lineTo(ix, y + TILE + 7 + (q + seed) % 3 * 2); ctx.closePath(); ctx.fill(); }
+      }
+      ctx.restore(); return;
+    }
+    coatBlob(ctx, x, y, nb, 3, 11, 'rgba(70,205,60,.62)', 'rgba(190,255,150,.95)', 2);
     ctx.fillStyle = 'rgba(255,255,255,.55)';
     ctx.beginPath(); ctx.arc(x + 9, y + 8, 3, 0, 7); ctx.arc(x + 22, y + 21, 2, 0, 7); ctx.fill();
-    ctx.fillStyle = 'rgba(70,205,60,.85)';
-    for (var i = 0; i < 2; i++) {                      // slow drips
-      var dx = x + 8 + i * 15 + (seed % 3), wob = Math.sin(t * 2.2 + seed + i * 2) * 2;
-      ctx.beginPath(); ctx.arc(dx, y + TILE + 2 + wob, 3.2, 0, 7); ctx.fill();
-      ctx.fillRect(dx - 1.5, y + TILE - 2, 3, 4 + wob);
+    if (!nb.d) {
+      ctx.fillStyle = 'rgba(70,205,60,.85)';
+      for (var i = 0; i < 2; i++) {                      // slow drips (only off the free underside)
+        var dx = x + 8 + i * 15 + (seed % 3), wob = Math.sin(t * 2.2 + seed + i * 2) * 2;
+        ctx.beginPath(); ctx.arc(dx, y + TILE + 2 + wob, 3.2, 0, 7); ctx.fill();
+        ctx.fillRect(dx - 1.5, y + TILE - 2, 3, 4 + wob);
+      }
     }
     ctx.restore();
   }
 
-  function iceCell(ctx, c, r, alpha) {
-    var x = c * TILE, y = r * TILE;
+  function iceCell(ctx, c, r, alpha, nb) {
+    var x = c * TILE, y = r * TILE; nb = nb || NONE;
     ctx.save();
     if (alpha != null) ctx.globalAlpha *= alpha;
-    ctx.fillStyle = 'rgba(150,225,255,.62)'; rr(ctx, x - 3, y - 3, TILE + 6, TILE + 6, 8); ctx.fill();
-    ctx.strokeStyle = 'rgba(235,250,255,.95)'; ctx.lineWidth = 2; rr(ctx, x - 3, y - 3, TILE + 6, TILE + 6, 8); ctx.stroke();
+    coatBlob(ctx, x, y, nb, 3, 8, 'rgba(150,225,255,.62)', 'rgba(235,250,255,.95)', 2);
     ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x + 6, y + 12); ctx.lineTo(x + 14, y + 4); ctx.moveTo(x + 18, y + 28); ctx.lineTo(x + 28, y + 16); ctx.stroke();
     ctx.restore();
   }
-  function spikeCoatCell(ctx, c, r, alpha) {
-    var x = c * TILE, y = r * TILE;
+  function spikeCoatCell(ctx, c, r, alpha, nb) {
+    var x = c * TILE, y = r * TILE; nb = nb || NONE;
     ctx.save();
     if (alpha != null) ctx.globalAlpha *= alpha;
     ctx.fillStyle = '#e8505b';
-    for (var side = 0; side < 4; side++) {                        // little spikes poking out of every side
+    var sides = [nb.u, nb.r, nb.d, nb.l];
+    for (var side = 0; side < 4; side++) {                        // little spikes poking out of every free side
+      if (sides[side]) continue;
       ctx.save(); ctx.translate(x + 16, y + 16); ctx.rotate(side * Math.PI / 2);
       for (var k = -1; k <= 1; k++) {
         ctx.beginPath(); ctx.moveTo(k * 10 - 4, -16); ctx.lineTo(k * 10, -23); ctx.lineTo(k * 10 + 4, -16); ctx.closePath(); ctx.fill();
       }
       ctx.restore();
     }
-    ctx.strokeStyle = 'rgba(232,80,91,.85)'; ctx.lineWidth = 2; ctx.strokeRect(x - 1, y - 1, TILE + 2, TILE + 2);
+    coatBlob(ctx, x, y, nb, 1, 0, null, 'rgba(232,80,91,.85)', 2);
     ctx.restore();
+  }
+  // which cells carry which coat (per glued group, so coats that move apart never join up). Built once per layout.
+  function coatSets(L) {
+    if (L._coatSets) return L._coatSets;
+    var sets = {};
+    L.coats.forEach(function (cs) {
+      cs.cells.forEach(function (cl) {
+        var k = U.cellKey(cl[0], cl[1]), f = cs.frozen && cs.frozen[k] ? 'F' : '';
+        (sets[cs.coat + f + '|' + cs.g.id] = sets[cs.coat + f + '|' + cs.g.id] || {})[k] = true;
+      });
+    });
+    L._coatSets = sets; return sets;
+  }
+  function coatNb(set, c, r) {
+    var K = U.cellKey;
+    return { u: !!set[K(c, r - 1)], d: !!set[K(c, r + 1)], l: !!set[K(c - 1, r)], r: !!set[K(c + 1, r)] };
   }
 
   // blob of goo bridging two glued pieces
@@ -169,14 +234,14 @@
       ctx.fillStyle = '#e0a93b'; ctx.fillRect(pg.housing.x + 6, pg.housing.y + 6, TILE - 12, TILE - 12);
       lockX = hx; lockY = hy;
     } else if (def.kind === 'orbit') {
-      var oc = U.orbitCentre(pc), oo = orbitOffsets(o, pc, t), px2 = oc.x, py2 = oc.y, gp0 = o && o.layout ? o.layout.groupOf[pc.id] : null, hubP = gp0 && !(gp0.motor === pc && !gp0.isStatic) ? poseFor(o, pc, t) : null;
-      if (hubP) { px2 += hubP.tx; py2 += hubP.ty; }
+      var oc = U.orbitCentre(pc), px2 = oc.x, py2 = oc.y;
       ctx.strokeStyle = 'rgba(255,255,255,.16)'; ctx.setLineDash([5, 6]); ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(px2, py2, U.ORBIT_R * TILE, 0, 7); ctx.stroke(); ctx.setLineDash([]);
       ctx.strokeStyle = '#6d7a99'; ctx.lineWidth = 5;
       for (var sk = 0; sk < 4; sk++) {                                              // one spoke per plate
         var pk = U.orbitPlate(pc, sk);
-        ctx.beginPath(); ctx.moveTo(px2, py2); ctx.lineTo(pk.x + pk.w / 2 + oo[sk].tx, pk.y + pk.h / 2 + oo[sk].ty); ctx.stroke();
+        var pcn = U.applyPose(platePose(o, pc, sk, t), pk.x + pk.w / 2, pk.y + pk.h / 2);
+        ctx.beginPath(); ctx.moveTo(px2, py2); ctx.lineTo(pcn.x, pcn.y); ctx.stroke();
       }
       ctx.fillStyle = '#3b4258'; ctx.beginPath(); ctx.arc(px2, py2, 13, 0, 7); ctx.fill();
       ctx.fillStyle = '#ffd166'; ctx.beginPath(); ctx.arc(px2, py2, 5, 0, 7); ctx.fill();
@@ -205,7 +270,7 @@
     }
 
     ctx.save();
-    applyCtx(ctx, poseFor(o, pc, t));
+    if (def.kind !== 'orbit') applyCtx(ctx, poseFor(o, pc, t));      // a wheel poses each plate separately
     switch (def.kind) {
       case 'solid':
         if (def.cells) {                                   // multi-cell platform: draw cell by cell, edges only where there is no neighbour
@@ -350,10 +415,16 @@
         bounceCell(ctx, x, y, pc.r);
         break;
       case 'coat':
-        U.footprintCells(pc).forEach(function (cl) {
-          if (def.coat === 'slime') slimeCell(ctx, cl[0], cl[1], t, o.ghost ? 0.9 : null);
-          else if (def.coat === 'ice') iceCell(ctx, cl[0], cl[1], o.ghost ? 0.9 : null);
-          else spikeCoatCell(ctx, cl[0], cl[1], o.ghost ? 0.9 : null);
+        var ccells = U.footprintCells(pc), own = {}, frz = o.frozen || null, lset = null, cst = o.layout && o.layout.coats ? o.layout.coats.filter(function (q) { return q.pc.id === pc.id; })[0] : null;
+        if (cst) { frz = cst.frozen; lset = coatSets(o.layout); }
+        ccells.forEach(function (cl) { own[U.cellKey(cl[0], cl[1])] = true; });
+        ccells.forEach(function (cl) {
+          var ck = U.cellKey(cl[0], cl[1]), fz = !!(frz && frz[ck]) && def.coat === 'slime', set = own;
+          if (lset && cst) set = lset[def.coat + (fz ? 'F' : '') + '|' + cst.g.id] || own;
+          var nb = coatNb(set, cl[0], cl[1]);
+          if (def.coat === 'slime') slimeCell(ctx, cl[0], cl[1], t, o.ghost ? 0.9 : null, nb, fz);
+          else if (def.coat === 'ice') iceCell(ctx, cl[0], cl[1], o.ghost ? 0.9 : null, nb);
+          else spikeCoatCell(ctx, cl[0], cl[1], o.ghost ? 0.9 : null, nb);
         });
         break;
       case 'pendulum':
@@ -376,13 +447,15 @@
         dotX = hd.x + 6; dotY = hd.y + 6;
         break;
       case 'orbit':
-        var ooff = orbitOffsets(o, pc, t);
-        for (var pk2 = 0; pk2 < 4; pk2++) {                                         // plate 0 is drawn in the group's own frame, the others relative to it
-          var pl2 = U.orbitPlate(pc, pk2), rx = pk2 ? ooff[pk2].tx - ooff[0].tx : 0, ry = pk2 ? ooff[pk2].ty - ooff[0].ty : 0;
-          ctx.fillStyle = '#4c7bd1'; rr(ctx, pl2.x + rx, pl2.y + ry, pl2.w, pl2.h, 5); ctx.fill();
-          ctx.fillStyle = '#82a8f0'; ctx.fillRect(pl2.x + rx + 2, pl2.y + ry + 2, pl2.w - 4, 5);
-          ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.arc(pl2.x + rx + 10, pl2.y + ry + 20, 3, 0, 7); ctx.arc(pl2.x + rx + pl2.w - 10, pl2.y + ry + 20, 3, 0, 7); ctx.fill();
+        for (var pk2 = 0; pk2 < 4; pk2++) {
+          var pl2 = U.orbitPlate(pc, pk2);
+          ctx.save(); applyCtx(ctx, platePose(o, pc, pk2, t));
+          ctx.fillStyle = '#4c7bd1'; rr(ctx, pl2.x, pl2.y, pl2.w, pl2.h, 5); ctx.fill();
+          ctx.fillStyle = '#82a8f0'; ctx.fillRect(pl2.x + 2, pl2.y + 2, pl2.w - 4, 5);
+          ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.beginPath(); ctx.arc(pl2.x + 10, pl2.y + 20, 3, 0, 7); ctx.arc(pl2.x + pl2.w - 10, pl2.y + 20, 3, 0, 7); ctx.fill();
+          ctx.restore();
         }
+        applyCtx(ctx, platePose(o, pc, 0, t));
         pl2 = U.orbitPlate(pc, 0);
         dotX = pl2.x + 6; dotY = pl2.y + 6; lockX = pl2.x + pl2.w / 2; lockY = pl2.y + pl2.h / 2;
         break;
@@ -426,6 +499,56 @@
           ctx.beginPath(); ctx.moveTo(0, cy3 - 7); ctx.lineTo(10, cy3 + 3); ctx.lineTo(5, cy3 + 5); ctx.lineTo(0, cy3 - 1); ctx.lineTo(-5, cy3 + 5); ctx.lineTo(-10, cy3 + 3); ctx.closePath(); ctx.fill();
         }
         ctx.restore(); ctx.restore();
+        dotX = x + 4; dotY = y + 4;
+        break;
+      case 'fan':                                                         // a 2x1 housing with two spinning rotors; the wind leaves the "up" side
+        var spin = (o.sim ? t * 22 : t * 3), fcx = x + w / 2, fcy = y + h / 2;
+        ctx.save(); ctx.translate(fcx, fcy); ctx.rotate(pc.r * Math.PI / 2);
+        if (!o.sim && !o.noRing) {                                             // while placing: show how far the wind reaches (platforms in the way will shorten it)
+          ctx.fillStyle = 'rgba(190,230,255,.10)'; ctx.fillRect(-32, -16 - 96, 64, 96);
+          ctx.strokeStyle = 'rgba(190,230,255,.35)'; ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeRect(-32, -16 - 96, 64, 96); ctx.setLineDash([]);
+        }
+        ctx.fillStyle = '#39465f'; rr(ctx, -32, -16, 64, 32, 6); ctx.fill();
+        ctx.strokeStyle = '#7e90b8'; ctx.lineWidth = 2; rr(ctx, -31, -15, 62, 30, 6); ctx.stroke();
+        [-16, 16].forEach(function (cxr, ri) {
+          ctx.save(); ctx.translate(cxr, -1); ctx.fillStyle = '#1b2233'; ctx.beginPath(); ctx.arc(0, 0, 12.5, 0, 7); ctx.fill();
+          ctx.rotate(spin * (ri ? -1 : 1) + ri);
+          ctx.fillStyle = o.sim ? 'rgba(200,225,255,.85)' : '#c9d6f2';
+          for (var bl = 0; bl < 3; bl++) { ctx.rotate(Math.PI * 2 / 3); ctx.beginPath(); ctx.ellipse(6, 0, 7, 3.2, 0, 0, 7); ctx.fill(); }
+          ctx.fillStyle = '#e8c85a'; ctx.beginPath(); ctx.arc(0, 0, 2.6, 0, 7); ctx.fill();
+          ctx.restore();
+        });
+        ctx.fillStyle = '#5b7bd1'; ctx.fillRect(-26, -16, 52, 3);                // lip on the wind side
+        ctx.restore();
+        dotX = x + 4; dotY = y + 4;
+        break;
+      case 'portal':                                                      // a sci-fi door frame; the linked pair glows orange and blue
+        var por = o.sim && o.sim.portalOf ? o.sim.portalOf[pc.id] : null, role = por ? por.role : null, closing = por ? por.closing : false;
+        var pcol = role === 'a' ? [255, 154, 60] : role === 'b' ? [60, 180, 255] : [150, 160, 190];
+        var pal = role ? (closing ? 0.35 + 0.3 * Math.sin(t * 30) : 0.85) : 0.18;
+        ctx.save(); ctx.translate(x + w / 2, y + h / 2); if (pc.r % 2) ctx.rotate(Math.PI / 2);
+        ctx.fillStyle = 'rgba(8,12,24,.85)'; rr(ctx, -9, -28, 18, 56, 8); ctx.fill();                       // the doorway
+        ctx.save(); ctx.beginPath(); rr(ctx, -9, -28, 18, 56, 8); ctx.clip();
+        for (i = 0; i < 5; i++) {                                                                         // swirling rings
+          var ph = ((t * (role ? 1.6 : 0.4) + i / 5) % 1), rad = 4 + ph * 22;
+          ctx.strokeStyle = 'rgba(' + pcol.join(',') + ',' + (pal * (1 - ph)) + ')'; ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.ellipse(0, Math.sin(t * 3 + i) * 2, Math.min(rad, 9), rad * 1.3, 0, 0, 7); ctx.stroke();
+        }
+        ctx.fillStyle = 'rgba(' + pcol.join(',') + ',' + (pal * 0.35) + ')'; ctx.fillRect(-9, -28, 18, 56);
+        ctx.restore();
+        ctx.strokeStyle = '#8795b8'; ctx.lineWidth = 3; rr(ctx, -10, -29, 20, 58, 9); ctx.stroke();           // frame
+        ctx.fillStyle = '#4a5878'; rr(ctx, -13, -31, 26, 7, 3); ctx.fill(); rr(ctx, -13, 24, 26, 7, 3); ctx.fill();
+        ctx.fillStyle = role ? 'rgb(' + pcol.join(',') + ')' : '#5d6a88';
+        ctx.beginPath(); ctx.arc(-6, -27.5, 1.8, 0, 7); ctx.arc(6, -27.5, 1.8, 0, 7); ctx.arc(-6, 27.5, 1.8, 0, 7); ctx.arc(6, 27.5, 1.8, 0, 7); ctx.fill();
+        ctx.restore();
+        dotX = x + 4; dotY = y + 4;
+        break;
+      case 'anvil':                                                       // a free anvil is drawn where the sim has it; a slimed one hangs in its cell
+        var abd = o.sim && o.sim.bodyOf ? o.sim.bodyOf[pc.id] : null;
+        if (abd && !abd.alive) break;
+        ctx.save(); if (abd) ctx.translate(abd.x - abd.off0 - x, abd.y - abd.off0 - y);
+        anvilShape(ctx, x, y, !abd && o.sim ? false : true);
+        ctx.restore();
         dotX = x + 4; dotY = y + 4;
         break;
       case 'blackhole':
@@ -719,6 +842,20 @@
     });
   }
 
+  // wind: faint streaks drifting along each lane, as far as it reaches
+  function drawFans(ctx, sim, t) {
+    (sim.fanNow || []).forEach(function (l, li) {
+      if (l.len < 4) return;
+      ctx.save(); ctx.translate(l.x, l.y); ctx.rotate(l.ang);
+      for (var i = 0; i < 6; i++) {
+        var u = ((t * 1.3 + i / 6 + li * 0.37) % 1), lat = Math.sin(i * 12.9 + li * 3.1) * 11, px = u * l.len, a = 0.5 * (1 - u);
+        ctx.strokeStyle = 'rgba(215,238,255,' + a + ')'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(px, lat); ctx.lineTo(Math.min(l.len, px + 11), lat); ctx.stroke();
+      }
+      ctx.restore();
+    });
+  }
+
   // radial "giving up" progress, drawn beside the character while its player holds the button
   function drawGiveUp(ctx, x, y, f, color) {
     ctx.save(); ctx.translate(x, y);
@@ -739,6 +876,6 @@
 
   window.UCH.R = {
     rr: rr, drawPiece: drawPiece, drawPieceFit: drawPieceFit, drawBase: drawBase, drawPlayer: drawPlayer, deviceIcon: deviceIcon, drawPencil: drawPencil, skinFor: skinFor, skinColor: skinColor, drawFace: drawFace, faceCanvas: faceCanvas, preloadSkins: preloadSkins,
-    drawArrow: drawArrow, pieceIcon: pieceIcon, drawLinks: drawLinks, linkBlob: linkBlob, drawFlames: drawFlames, drawGiveUp: drawGiveUp
+    drawArrow: drawArrow, pieceIcon: pieceIcon, drawLinks: drawLinks, linkBlob: linkBlob, drawFlames: drawFlames, drawFans: drawFans, drawGiveUp: drawGiveUp
   };
 })();

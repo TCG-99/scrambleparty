@@ -23,6 +23,9 @@
   var SPIKE_PAD = 5;                                   // spike coat reaches a little past the surface
   var HOLE_R = 160, HOLE_PULL = 300, HOLE_KILL = 18;   // black hole: pull radius, max pull speed, kill radius
   var CANNON_HOLD = 0.55, CANNON_SPEED = 900, DASH_SPEED = 700, DASH_LOCK = 0.17, DASH_CD = 0.4, DASH_BLEED = 550, DASH_BLEED_T = 1.5;   // the dash's speed fades out faster than a cannon's
+  var FAN_LEN = 3 * TILE, FAN_ACC = 2800, FAN_VMAX = 360;                 // fan: wind reach, push strength, speed it stops adding at
+  var PORTAL_T = 6.0, PORTAL_WARN = 0.8, PORTAL_CD = 0.45, PORTAL_MINV = 150;   // portals: how long a pair stays open, closing flicker, re-entry delay, minimum exit speed
+  var ANVIL_G = 2100, ANVIL_MAX = 900, ANVIL_KILL = 230, ANVIL_SIZE = 30, ANVIL_FRIC = 2600;   // anvil: heavy fall, kills above this speed
   var CRUMBLE_SHAKE = 0.55, CRUMBLE_GONE = 3.5;
   var FLAME_CYCLE = 3.0, FLAME_OFF = 1.3, FLAME_WARN = 0.5, FLAME_LEN = 3.5 * TILE;
 
@@ -76,8 +79,8 @@
                  tip: 'Wide slow swinging slab (9x5 area)' },
     piston:    { name: 'Piston',           cat: 'platform', kind: 'piston',   w: 1, h: 5, period: 3.46, reserve: 'rest',
                  tip: 'Punches out up to 3 tiles. Pieces placed in the way stop it' },
-    orbit:     { name: 'Ferris Wheel',     cat: 'platform', kind: 'orbit',    w: 7, h: 6, rots: [0, 2], period: 8.26,
-                 tip: 'Four platforms circling a 7x6 area. Rotate to change the spin' },
+    orbit:     { name: 'Ferris Wheel',     cat: 'platform', kind: 'orbit',    w: 6, h: 5, rots: [0, 2], period: 8.26,
+                 tip: 'Four platforms circling a 6x5 area. Rotate to change the spin' },
     crumble3:  { name: 'Crumbling Plank',  cat: 'platform', kind: 'crumble',  w: 3, h: 1,
                  tip: 'Falls away after you land' },
     crumble2:  { name: 'Crumbling Block',  cat: 'platform', kind: 'crumble',  w: 2, h: 2,
@@ -91,6 +94,12 @@
                  tip: 'Floating booster: shoves you along its arrow (8 directions)' },
     cannon:    { name: 'Cannon',           cat: 'helper',   kind: 'cannon',   w: 2, h: 2, rots: [0, 1, 2, 3, 4, 5, 6, 7],
                  tip: 'Run in to be fired along its aim (8 directions)' },
+    anvil:     { name: 'Anvil',            cat: 'hazard',   kind: 'anvil',    w: 1, h: 1, rots: [0],
+                 tip: 'Drops when the round starts and crushes whoever is under it. Slime it to something and it hangs on' },
+    fan:       { name: 'Fan',              cat: 'helper',   kind: 'fan',      w: 2, h: 1, rots: [0, 1, 2, 3],
+                 tip: 'Blows a steady wind up to 3 tiles. Platforms in the way block it. Rotate to aim it' },
+    portal:    { name: 'Portal',           cat: 'helper',   kind: 'portal',   w: 1, h: 2, rots: [0, 1, 2, 3],
+                 tip: 'A door frame. The game links two portals at random and swaps the pair every few seconds. A lone portal does nothing' },
     // ---- chaos: removes pieces when the building phase ends ----
     bomb1:     { name: 'Small Bomb',       cat: 'chaos',    kind: 'bomb',     w: 1, h: 1, radius: 2.0, rots: [0],
                  tip: 'Destroys pieces within 2 tiles' },
@@ -300,15 +309,22 @@
     if (tt < 1.2) f = 0; else if (tt < 1.5) f = (tt - 1.2) / 0.3; else if (tt < 2.4) f = 1; else f = 1 - (tt - 2.4) / 0.8;
     return f * (pc.lim == null ? 3 : Math.min(3, pc.lim)) * TILE;
   }
-  // orbit ("Ferris wheel"): four 2x1 plates riding a circle of radius 2.5 tiles inside a 7x6 area, never tilting. Only the plates have hitboxes.
-  var ORBIT_R = 2.5;
-  function orbitCentre(pc) { return { x: (pc.gx + 3.5) * TILE, y: (pc.gy + 3) * TILE }; }
+  // orbit ("Ferris wheel"): four 2x1 plates riding a circle of radius 2 tiles inside a 6x5 area, never tilting. Only the plates have hitboxes.
+  // The radius is a whole number of tiles and the hub sits half a tile off-centre vertically, so all four plates rest exactly on grid cells.
+  var ORBIT_R = 2;
+  function orbitCentre(pc) { return { x: (pc.gx + 3) * TILE, y: (pc.gy + 2.5) * TILE }; }
   function orbitPlate(pc, k) {                                  // rest position of plate k (0 = bottom, then clockwise)
     var a = Math.PI / 2 + (k || 0) * Math.PI / 2, c = orbitCentre(pc), cx = c.x + ORBIT_R * TILE * Math.cos(a), cy = c.y + ORBIT_R * TILE * Math.sin(a);
     return { x: cx - TILE, y: cy - TILE / 2, w: 2 * TILE, h: TILE };
   }
   var SAWBLOCK_R = 48, SAWBLOCK_SAW_R = 16, SAWBLOCK_T = 2.44;
 
+  // every cell of the four plates at rest, each tagged with its plate number
+  function orbitCells(pc) {
+    var out = [];
+    for (var k = 0; k < 4; k++) rectCells(orbitPlate(pc, k)).forEach(function (c) { out.push({ c: c, k: k }); });
+    return out;
+  }
   // cells the piece's solid body occupies at t = 0 (the "rest pose"); coats can only be put on these
   function restCells(pc) {
     var k = PIECES[pc.type].kind;
@@ -317,22 +333,23 @@
     if (k === 'spinner') return rectCells(spinnerBar(pc));
     if (k === 'pendulum') return rectCells(pendulumBob(pc));
     if (k === 'piston') return rectCells(pistonGeom(pc).head);
-    if (k === 'orbit') return rectCells(orbitPlate(pc, 0));
+    if (k === 'orbit') return orbitCells(pc).map(function (q) { return q.c; });
     return footprintCells(pc);
   }
 
   var memo = { pieces: null, n: -1, map: null };
   function hostMap(pieces) {
     if (memo.pieces === pieces && memo.n === pieces.length) return memo.map;
-    var owner = {}, slimed = {};
+    var owner = {}, slimed = {}, plate = {};
     FIXED_SOLID.forEach(function (b) {
       for (var r = b.r0; r <= b.r1; r++) for (var c = b.c0; c <= b.c1; c++) owner[cellKey(c, r)] = WORLD;
     });
     pieces.forEach(function (pc) {
-      if (isCoat(pc.type)) footprintCells(pc).forEach(function (cl) { slimed[cellKey(cl[0], cl[1])] = PIECES[pc.type].coat; });
+      if (isCoat(pc.type)) footprintCells(pc).forEach(function (cl) { var ck = cellKey(cl[0], cl[1]); (slimed[ck] = slimed[ck] || {})[PIECES[pc.type].coat] = true; });
+      else if (PIECES[pc.type].kind === 'orbit') orbitCells(pc).forEach(function (q) { var ck = cellKey(q.c[0], q.c[1]); owner[ck] = pc; plate[ck] = q.k; });
       else restCells(pc).forEach(function (cl) { owner[cellKey(cl[0], cl[1])] = pc; });
     });
-    memo = { pieces: pieces, n: pieces.length, map: { owner: owner, slimed: slimed } };
+    memo = { pieces: pieces, n: pieces.length, map: { owner: owner, slimed: slimed, plate: plate } };
     return memo.map;
   }
 
@@ -345,10 +362,18 @@
     var m = hostMap(pieces);
     for (var y = gy; y < gy + d.h; y++) for (var x = gx; x < gx + d.w; x++) {
       var k = cellKey(x, y);
-      if (!m.owner[k] || m.slimed[k]) continue;
+      var on = m.slimed[k], coat = PIECES[type].coat;
+      if (!m.owner[k] || (on && (on[coat] || on.spike || spike))) continue;          // slime and ice can share a cell (that freezes the slime); spikes want a bare block
       if (spike && m.owner[k] === WORLD) continue;
       out.push([x, y]);
     }
+    return out;
+  }
+  // slime is frozen where it sits on ice (an ice platform, or a cell that also carries an ice coat): still glues, but no longer sticky and slippery to stand on
+  function isFrozenCell(m, k) { var h = m.owner[k], on = m.slimed[k]; return !!((h && h !== WORLD && PIECES[h.type].kind === 'ice') || (on && on.ice)); }
+  function frozenMapFor(pieces, type, gx, gy, r) {
+    var m = hostMap(pieces), out = {};
+    footprintCells({ type: type, gx: gx, gy: gy, r: r }).forEach(function (cl) { var k = cellKey(cl[0], cl[1]); if (isFrozenCell(m, k)) out[k] = true; });
     return out;
   }
   function canPlaceCoat(pieces, type, gx, gy, r) { return coatValidCells(pieces, type, gx, gy, r).length > 0; }
@@ -376,7 +401,13 @@
     function find(a) { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; }
     function uni(a, b) { a = find(a); b = find(b); if (a !== b) parent[b] = a; }
     var real = pieces.filter(function (pc) { return !isCoat(pc.type) && !isBomb(pc.type); });
-    real.forEach(function (pc) { parent[pc.id] = pc.id; });
+    // a Ferris wheel is four separate things to glue: plate 0 keeps the piece id, the others get "id#k"
+    function plateNode(pc, k) { return k ? pc.id + '#' + k : pc.id; }
+    function nodeAt(key) { var h = m.owner[key]; if (!h) return null; return PIECES[h.type] && PIECES[h.type].kind === 'orbit' ? plateNode(h, m.plate[key]) : h.id; }
+    real.forEach(function (pc) {
+      parent[pc.id] = pc.id;
+      if (PIECES[pc.type].kind === 'orbit') for (var k = 1; k < 4; k++) parent[plateNode(pc, k)] = plateNode(pc, k);
+    });
 
     var slimes = [], links = [], coats = [];
     pieces.forEach(function (pc) {
@@ -384,20 +415,21 @@
       var kind = PIECES[pc.type].coat, glue = kind === 'slime';
       var cells = footprintCells(pc), hostIds = [];
       cells.forEach(function (cl) {
-        var h = m.owner[cellKey(cl[0], cl[1])];
-        if (!h) return;
-        hostIds.push(h.id);
+        var hn = nodeAt(cellKey(cl[0], cl[1]));
+        if (hn === null) return;
+        hostIds.push(hn);
         if (!glue) return;                                   // only slime glues; ice / spikes just coat their host
         DIRS.forEach(function (dv) {
-          var nb = m.owner[cellKey(cl[0] + dv[0], cl[1] + dv[1])];
-          if (nb && nb !== h) {
-            uni(h.id, nb.id);
-            links.push({ c: cl[0], r: cl[1], nc: cl[0] + dv[0], nr: cl[1] + dv[1], hostId: h.id });
+          var nn = nodeAt(cellKey(cl[0] + dv[0], cl[1] + dv[1]));
+          if (nn !== null && nn !== hn) {
+            uni(hn, nn);
+            links.push({ c: cl[0], r: cl[1], nc: cl[0] + dv[0], nr: cl[1] + dv[1], hostId: hn });
           }
         });
       });
       if (glue) for (var i = 1; i < hostIds.length; i++) uni(hostIds[0], hostIds[i]);
-      var cs = { pc: pc, coat: kind, cells: cells, hostId: hostIds.length ? hostIds[0] : 0 };
+      var cs = { pc: pc, coat: kind, cells: cells, hostId: hostIds.length ? hostIds[0] : 0, frozen: {} };
+      if (glue) cells.forEach(function (cl) { var ck = cellKey(cl[0], cl[1]); if (isFrozenCell(m, ck)) cs.frozen[ck] = true; });
       coats.push(cs);
       if (glue) slimes.push(cs);
     });
@@ -413,7 +445,19 @@
     }
     var world = grp(0); world.hasWorld = true;
     var groupOf = {}, jammedSet = {};
-    real.forEach(function (pc) { var g = grp(pc.id); g.pieces.push(pc); groupOf[pc.id] = g; });
+    var plateGroups = {};
+    real.forEach(function (pc) {
+      var g = grp(pc.id); g.pieces.push(pc); groupOf[pc.id] = g;
+      if (PIECES[pc.type].kind === 'orbit') {                // each plate lives in its own group unless something glued it to something else
+        plateGroups[pc.id] = [];
+        for (var k = 0; k < 4; k++) {
+          var gk = grp(plateNode(pc, k));
+          if (gk.pieces.indexOf(pc) < 0) gk.pieces.push(pc);
+          (gk.plates = gk.plates || []).push({ pc: pc, k: k });
+          plateGroups[pc.id].push(gk);
+        }
+      }
+    });
     groups.forEach(function (g) {
       var motors = g.pieces.filter(function (pc) { return isMotorKind(PIECES[pc.type].kind); })
         .sort(function (a, b) { return a.id - b.id; });
@@ -424,13 +468,14 @@
       g.jammed = motors.slice(1).map(function (pc) { return pc.id; });
       if (def.kind === 'mover') g.rest = dynamicPos(mo, 0);
       else if (def.kind === 'pendulum') g.pivot = pendulumPivot(mo);
+      else if (def.kind === 'orbit') g.orbitK = (g.plates.filter(function (q) { return q.pc === mo; })[0] || { k: 0 }).k;   // the wheel's phase follows the plate that is in this group
       else if (def.kind === 'spinner') g.pivot = { x: (mo.gx + d.w / 2) * TILE, y: (mo.gy + d.h / 2) * TILE };
     });
     groups.forEach(function (g) { g.jammed.forEach(function (id) { jammedSet[id] = true; }); });
     groups.forEach(function (g) { if (g.motor && !g.isStatic) limitTrack(g, real); });
     coats.forEach(function (s) { s.g = grp(s.hostId); groupOf[s.pc.id] = s.g; });
     links.forEach(function (l) { l.g = grp(l.hostId); });
-    return { groups: groups, groupOf: groupOf, slimes: slimes, coats: coats, links: links, world: world, jammedSet: jammedSet };
+    return { groups: groups, groupOf: groupOf, plateGroups: plateGroups, slimes: slimes, coats: coats, links: links, world: world, jammedSet: jammedSet };
   }
 
   // moving platforms and pistons stop at whatever is in their way: how many tiles of their track are really free?
@@ -516,14 +561,14 @@
   }
 
   /* ---------- simulation ---------- */
-  function Sim() { this.players = []; this.events = []; this.t = 0; this.arrows = []; this.finishCount = 0; this.solids = []; this.all = []; this.dyn = []; this.crumbles = []; this.crumbleOf = {}; this.flames = []; this.flameNow = []; this.cannons = []; this.holes = []; this.dashes = []; }
+  function Sim() { this.players = []; this.events = []; this.t = 0; this.arrows = []; this.finishCount = 0; this.solids = []; this.all = []; this.dyn = []; this.crumbles = []; this.crumbleOf = {}; this.flames = []; this.flameNow = []; this.cannons = []; this.holes = []; this.dashes = []; this.bodies = []; this.bodyOf = {}; this.heavies = []; this.fans = []; this.fanNow = []; this.portals = []; this.portalOf = {}; this.portalPair = null; this.portalLast = null; this.portalNext = 0; this.seed = 1; }
 
   Sim.prototype.setup = function (pieces, plist) {
     var layout = buildLayout(pieces);
     this.layout = layout;
     this.t = 0; this.events = []; this.arrows = []; this.finishCount = 0;
     var solids = [], dyn = [], spikes = [], saws = [], rails = [], turrets = [], pads = [], zones = [], ladders = [];
-    var crumbles = [], crumbleOf = {}, flames = [], cannons = [], holes = [], dashes = [];
+    var crumbles = [], crumbleOf = {}, flames = [], cannons = [], holes = [], dashes = [], bodies = [], bodyOf = {}, heavies = [], fans = [], portals = [], portalOf = {};
 
     solids.push({ kind: 'solid', x: -TILE * 2, y: -TILE * 40, w: TILE * 2, h: H + TILE * 80 });   // left wall
     solids.push({ kind: 'solid', x: W, y: -TILE * 40, w: TILE * 2, h: H + TILE * 80 });           // right wall
@@ -580,11 +625,10 @@
           body('solid', pg.head);
           break;
         case 'orbit':
-          body('solid', orbitPlate(pc, 0));
-          for (var ok = 1; ok < 4; ok++) {                                       // the other three plates; when the wheel really spins each one needs its own phase
-            var og = g;
-            if (g.motor === pc && !g.isStatic) { og = { id: layout.groups.length, pieces: [], hasWorld: false, motor: pc, orbitK: ok, jammed: [], isStatic: false, pivot: null, rest: null, pose: null, prev: null }; layout.groups.push(og); }
-            body('solid', orbitPlate(pc, ok), { g: og });
+          for (var ok = 0; ok < 4; ok++) {                                       // every plate has its own group (and so its own phase, or whatever it was glued to)
+            var og = layout.plateGroups[pc.id][ok], orc = orbitPlate(pc, ok);
+            var ob = { kind: 'solid', x: orc.x, y: orc.y, w: orc.w, h: orc.h, owner: pc.owner, g: og, oneway: false };
+            if (!og.isStatic) dyn.push(ob); else solids.push(ob);
           }
           break;
         case 'crumble':
@@ -597,7 +641,23 @@
           break;
         case 'cannon': cannons.push({ x: x + w / 2, y: y + h / 2, dir: pc.r, cd: 0, hold: 0, held: null, owner: pc.owner, g: g, pid: pc.id }); break;
         case 'dash': dashes.push({ x: x, y: y, w: w, h: h, dir: pc.r, g: g }); break;
+        case 'anvil':
+          if (g.hasWorld || g.pieces.length > 1) {              // slimed to something: it hangs on as a solid block that kills whatever it swings into
+            var ab = body('solid', rect, { anvil: true });
+            heavies.push({ b: ab, g: g, owner: pc.owner, pid: pc.id, cx: null, cy: null });
+          } else {                                              // on its own it is a free body: falls when the round starts
+            var fb = makeBody('anvil', pc, x, y); fb.g = g;
+            bodies.push(fb); bodyOf[pc.id] = fb;
+          }
+          break;
         case 'blackhole': holes.push({ x: x + w / 2, y: y + h / 2, owner: pc.owner, g: g }); break;
+        case 'fan':
+          fans.push({ body: body('solid', rect), x: x + w / 2, y: y + h / 2, dir: pc.r, owner: pc.owner, g: g, pid: pc.id });
+          break;
+        case 'portal':                                                  // a walk-through frame: no hitbox, just a door
+          var por = { x: x, y: y, w: w, h: h, r: pc.r, g: g, owner: pc.owner, pid: pc.id, role: null, closing: false };
+          portals.push(por); portalOf[pc.id] = por;
+          break;
       }
     });
 
@@ -606,25 +666,172 @@
         if (sl.coat === 'spike') {                           // a spike coat is just a thin layer of spikes around its host cell
           spikes.push({ x: cl[0] * TILE - SPIKE_PAD, y: cl[1] * TILE - SPIKE_PAD, w: TILE + 2 * SPIKE_PAD, h: TILE + 2 * SPIKE_PAD, owner: sl.pc.owner, g: sl.g });
         } else {
-          zones.push({ x: cl[0] * TILE - SLIME_PAD, y: cl[1] * TILE - SLIME_PAD, w: TILE + 2 * SLIME_PAD, h: TILE + 2 * SLIME_PAD, g: sl.g, owner: sl.pc.owner, coat: sl.coat });
+          zones.push({ x: cl[0] * TILE - SLIME_PAD, y: cl[1] * TILE - SLIME_PAD, w: TILE + 2 * SLIME_PAD, h: TILE + 2 * SLIME_PAD, g: sl.g, owner: sl.pc.owner, coat: sl.coat, frozen: !!sl.frozen[cellKey(cl[0], cl[1])] });
         }
       });
     });
 
     this.solids = solids; this.all = solids; this.dyn = dyn; this.spikes = spikes; this.saws = saws;
     this.crumbles = crumbles; this.crumbleOf = crumbleOf; this.flames = flames; this.flameNow = []; this.cannons = cannons; this.holes = holes; this.dashes = dashes;
+    this.bodies = bodies; this.bodyOf = bodyOf; this.heavies = heavies;
+    this.fans = fans; this.fanNow = []; this.portals = portals; this.portalOf = portalOf; this.portalPair = null; this.portalLast = null; this.portalNext = 0;
+    this.seed = (pieces.reduce(function (a, q) { return a * 31 + (q.id || 0) * 7 + q.gx * 3 + q.gy; }, 17) >>> 0) || 1;      // portal pairs are random, but the same pieces give the same sequence (so tests repeat)
     this.ladders = ladders; this.rails = rails; this.railNow = []; this.turrets = turrets; this.pads = pads; this.zones = zones;
     layout.groups.forEach(function (g) { g.pose = poseOf(g, 0); g.prev = g.pose; });
     this._refresh(true);
 
-    this.players = plist.map(function (pl, i) {
-      return {
-        id: pl.id, x: (1.1 + (i % 6) * 0.7) * TILE, y: 19 * TILE - PH, w: PW, h: PH,
-        vx: 0, vy: 0, onGround: true, groundObj: null, carrier: null, coyote: 0, jumpBuf: 0, prevJump: false, jumping: false,
-        wall: 0, wallDir: 0, wallT: 0, lockT: 0, padCd: 0, stickCd: 0, clingN: null, clingT: 0, slimed: false,
-        alive: true, finished: false, finishOrder: 0, finishTime: 0, cause: null, face: 1, cannon: null, cannonCd: 0, noGravT: 0, dashCd: 0
-      };
-    });
+    this.players = plist.map(function (pl, i) { return makePlayer(pl.id, i); });
+  };
+
+  function makePlayer(id, i) {
+    return {
+      id: id, x: (1.1 + (i % 6) * 0.7) * TILE, y: 19 * TILE - PH, w: PW, h: PH,
+      vx: 0, vy: 0, onGround: true, groundObj: null, carrier: null, coyote: 0, jumpBuf: 0, prevJump: false, jumping: false,
+      wall: 0, wallDir: 0, wallT: 0, lockT: 0, padCd: 0, stickCd: 0, clingN: null, clingT: 0, slimed: false,
+      alive: true, finished: false, finishOrder: 0, finishTime: 0, cause: null, face: 1, cannon: null, cannonCd: 0, noGravT: 0, dashCd: 0
+    };
+  }
+  // the lobby is a sandbox: people come and go, and everyone respawns
+  /*
+   * Bodies: loose physical objects (the anvil, and whatever else wants to be one later). They follow the same rules as players:
+   * gravity, solids, riding the group they stand on (so a spinner carries them and tips them off), conveyors, ice, slime,
+   * bounce pads, dash panels, cannons and black holes. They are not controlled, and they are solid for players.
+   * Add a new kind by giving makeBody a size/mass entry and a case in the piece setup.
+   */
+  var BODY_KINDS = { anvil: { size: ANVIL_SIZE, g: ANVIL_G, maxFall: ANVIL_MAX, killV: ANVIL_KILL, fric: ANVIL_FRIC, bounce: 0.0, windK: 0.5 } };
+  function makeBody(kind, pc, x, y) {
+    var k = BODY_KINDS[kind], off = (TILE - k.size) / 2;
+    return { isBody: true, type: kind, id: 'b' + pc.id, pid: pc.id, owner: pc.owner, alive: true, x: x + off, y: y + off, w: k.size, h: k.size, vx: 0, vy: 0,
+             onGround: false, groundObj: null, carrier: null, stuck: false, padCd: 0, dashCd: 0, cannonCd: 0, cannon: null, dx: 0, dy: 0, prevVy: 0, g: null, off0: off };
+  }
+  Sim.prototype.stepBody = function (b, dt) {
+    if (!b.alive) return;
+    var K = BODY_KINDS[b.type], i, m, ox = b.x, oy = b.y, all = this.solids;
+    for (i = 0; i < this.bodies.length; i++) if (this.bodies[i] !== b && this.bodies[i].alive) { if (all === this.solids) all = this.solids.slice(); all.push(this.bodies[i]); }
+    b.portalCd = Math.max(0, (b.portalCd || 0) - dt); b.padCd = Math.max(0, b.padCd - dt); b.dashCd = Math.max(0, b.dashCd - dt); b.cannonCd = Math.max(0, b.cannonCd - dt);
+
+    if (b.cannon) {                                                    // inside a cannon barrel: fired along its current aim
+      var cn = b.cannon;
+      b.x = cn.cx - b.w / 2; b.y = cn.cy - b.h / 2; b.vx = 0; b.vy = 0; b.onGround = false; b.carrier = null;
+      cn.hold -= dt;
+      if (cn.hold <= 0) {
+        var ca = (cn.dir * 45 - 90) * Math.PI / 180 + cn.th, cdx = Math.cos(ca), cdy = Math.sin(ca);
+        b.x += cdx * 22; b.y += cdy * 22; b.vx = cdx * CANNON_SPEED * 0.8; b.vy = cdy * CANNON_SPEED * 0.8;
+        b.cannonCd = 0.6; b.noGravT = 0.3; cn.cd = 1.2; cn.held = null; b.cannon = null;
+        this.bev('cannon', b, { ang: ca });
+      }
+      b.dx = b.x - ox; b.dy = b.y - oy; return;
+    }
+    b.noGravT = Math.max(0, (b.noGravT || 0) - dt);
+
+    var cg = b.carrier;                                                // ride the moving group we stood on / were stuck to
+    if (cg && !cg.isStatic) {
+      var cx0 = b.x + b.w / 2, cy0 = b.y + b.h / 2, loc = unapplyPose(cg.prev, cx0, cy0), nw = applyPose(cg.pose, loc.x, loc.y);
+      b.x += nw.x - cx0; b.y += nw.y - cy0; this._pushStatic(b);
+    }
+
+    var stuck = false, stuckG = null, iceZ = false;                    // slime holds it where it hits (not its own slime, not frozen slime); ice makes it slide
+    for (i = 0; i < this.zones.length; i++) {
+      var z = this.zones[i];
+      if (z.coat === 'ice' || z.frozen) { m = obbMtv(z.o, b); if (m && m.ny < -0.5) iceZ = true; continue; }
+      if (z.g === b.g) continue;
+      if (obbMtv(z.o, b)) { stuck = true; stuckG = z.g; }
+    }
+    b.stuck = stuck;
+
+    var gobj = b.onGround ? b.groundObj : null;
+    if (gobj && gobj.kind === 'conveyor') this._mx(b, gobj.dir * CONV * dt * (gobj.o ? gobj.o.c : 1), all);
+    var ice = !!(gobj && gobj.kind === 'ice') || (iceZ && b.onGround);
+    if (stuck) { b.vx = 0; b.vy = 0; }
+    else {
+      if (b.onGround) b.vx = approach(b.vx, 0, (ice ? 120 : K.fric) * dt);
+      if (b.noGravT <= 0) b.vy = Math.min(K.maxFall, b.vy + K.g * dt);
+    }
+    var pdx = 0, pdy = 0;
+    for (i = 0; i < this.holes.length; i++) {                           // black holes drag it in and swallow it
+      var ho = this.holes[i], hx = ho.cx - (b.x + b.w / 2), hy = ho.cy - (b.y + b.h / 2), hd = Math.hypot(hx, hy);
+      if (hd < HOLE_KILL) { b.alive = false; this.bev('swallowed', b); return; }
+      if (hd < HOLE_R) { var pf = HOLE_PULL * (1 - hd / HOLE_R) * dt; pdx += hx / hd * pf; pdy += hy / hd * pf; }
+    }
+    this._wind(b, dt, K.windK || 1);
+    var sv = Math.hypot(b.vx, b.vy), pvy = b.vy;
+    b.onGround = false; b.groundObj = null; b.carrier = null;
+    this._mx(b, b.vx * dt + pdx, all);
+    this._my(b, b.vy * dt + pdy, all);
+    this._dyn(b);
+    if (!b.alive) return;
+    if (b.onGround && b.groundObj && b.groundObj.crumble && b.groundObj.st === 0) { b.groundObj.st = 1; b.groundObj.tm = CRUMBLE_SHAKE; }
+    if (stuck && stuckG && !stuckG.isStatic && !b.carrier) b.carrier = stuckG;
+
+    for (i = 0; i < this.pads.length; i++) {                           // bounce pads and dash panels fling it like they fling players
+      var pad = this.pads[i];
+      if (b.padCd <= 0 && obbMtv(pad.o, b)) {
+        var ang = (pad.dir * 90 - 90) * Math.PI / 180 + (pad.g.pose ? pad.g.pose.th : 0), ddx = Math.cos(ang), ddy = Math.sin(ang);
+        b.padCd = 0.4; b.onGround = false; b.vy = ddy * 640 - 260 * (1 - Math.abs(ddy));
+        if (Math.abs(ddx) > 0.2) b.vx = ddx * 520;
+        this.bev('bounce', b);
+      }
+    }
+    for (i = 0; i < this.dashes.length; i++) {
+      var dp = this.dashes[i];
+      if (b.dashCd <= 0 && obbMtv(dp.o, b)) {
+        var da = (dp.dir * 45 - 90) * Math.PI / 180 + (dp.g.pose ? dp.g.pose.th : 0);
+        b.vx = Math.cos(da) * DASH_SPEED * 0.8; b.vy = Math.sin(da) * DASH_SPEED * 0.8; b.noGravT = DASH_LOCK; b.dashCd = DASH_CD; b.onGround = false;
+        this.bev('dash', b, { ang: da });
+      }
+    }
+    if (b.cannonCd <= 0) {
+      var bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+      for (i = 0; i < this.cannons.length; i++) {
+        var cnn = this.cannons[i];
+        if (cnn.cd <= 0 && !cnn.held && Math.hypot(cnn.cx - bcx, cnn.cy - bcy) < 22) { cnn.held = b; cnn.hold = CANNON_HOLD; b.cannon = cnn; b.vx = 0; b.vy = 0; this.bev('cannon-in', b); break; }
+      }
+    }
+    if (this._portalTry(b)) { ox = b.x; oy = b.y; }
+    if (pvy > 250 && b.onGround) this.bev('thud', b, { v: pvy });       // landed hard
+    b.prevVy = pvy;
+    if (b.y > H + 80) { b.alive = false; return; }
+    b.dx = b.x - ox; b.dy = b.y - oy;
+
+    // fast and heavy: whoever it overlaps dies
+    var spd = Math.max(sv, Math.hypot(b.dx, b.dy) / dt);
+    if (spd >= K.killV) this._crushPlayers({ x: b.x, y: b.y, w: b.w, h: b.h }, b.owner, spd);
+  };
+  // anything heavy and fast kills players it overlaps (a small inset so standing on it is safe)
+  Sim.prototype._crushPlayers = function (rc, owner, spd) {
+    for (var i = 0; i < this.players.length; i++) {
+      var p = this.players[i];
+      if (!p.alive || p.finished) continue;
+      if (overlap({ x: p.x + 3, y: p.y + 3, w: p.w - 6, h: p.h - 6 }, rc)) this.kill(p, 'anvil', owner);
+    }
+  };
+  // a body event (no player involved): the host turns these into dust, sparks and shakes
+  Sim.prototype.bev = function (type, b, extra) {
+    var e = { type: type, body: true, bid: b.id, kind: b.type, x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    if (extra) for (var k in extra) e[k] = extra[k];
+    this.events.push(e);
+  };
+  // anvils hanging off a slimed group: deadly while they are moving fast enough
+  Sim.prototype._heavies = function (dt) {
+    for (var i = 0; i < this.heavies.length; i++) {
+      var h = this.heavies[i], b = h.b, cx = b.o ? b.o.cx : b.x + b.w / 2, cy = b.o ? b.o.cy : b.y + b.h / 2;
+      if (h.cx != null && dt > 0 && Math.hypot(cx - h.cx, cy - h.cy) / dt >= ANVIL_KILL) {
+        for (var k = 0; k < this.players.length; k++) {
+          var p = this.players[k];
+          if (!p.alive || p.finished) continue;
+          var pr = { x: p.x + 3, y: p.y + 3, w: p.w - 6, h: p.h - 6 };
+          if (b.o ? obbMtv(b.o, pr) : overlap(pr, b)) this.kill(p, 'anvil', h.owner);
+        }
+      }
+      h.cx = cx; h.cy = cy;
+    }
+  };
+  Sim.prototype.addPlayer = function (id) { var p = makePlayer(id, this.players.length); this.players.push(p); return p; };
+  Sim.prototype.removePlayer = function (id) { this.players = this.players.filter(function (p) { return p.id !== id; }); };
+  Sim.prototype.respawn = function (p) {
+    var i = Math.max(0, this.players.indexOf(p)), fresh = makePlayer(p.id, i);
+    Object.keys(p).forEach(function (k) { if (!(k in fresh)) delete p[k]; });
+    Object.keys(fresh).forEach(function (k) { p[k] = fresh[k]; });
   };
 
   // recompute every moving thing for the current time t
@@ -634,7 +841,7 @@
     function upd(list) {
       for (var k = 0; k < list.length; k++) { var it = list[k]; if (it.g.isStatic && it.o) continue; it.o = makeObb(it, it.g.pose); }
     }
-    upd(this.dyn); upd(this.spikes); upd(this.zones); upd(this.pads); upd(this.dashes); upd(this.ladders);
+    upd(this.portals); upd(this.dyn); upd(this.spikes); upd(this.zones); upd(this.pads); upd(this.dashes); upd(this.ladders);
     for (i = 0; i < this.saws.length; i++) { var s = this.saws[i], lx = s.x, ly = s.y;
       if (s.orb) { var ph = s.orb.p0 + s.orb.dir * 2 * Math.PI * t / s.orb.T; lx += s.orb.R * Math.cos(ph); ly += s.orb.R * Math.sin(ph); }
       var q = applyPose(s.g.pose, lx, ly); s.cx = q.x; s.cy = q.y; }
@@ -654,6 +861,7 @@
       var fl = this.flames[i], q5 = applyPose(fl.g.pose, fl.x, fl.y);
       fl.cx = q5.x; fl.cy = q5.y; fl.th = fl.g.pose ? fl.g.pose.th : 0;
     }
+    for (i = 0; i < this.portals.length; i++) { var po = this.portals[i]; po.ang = po.r * Math.PI / 2 + (po.g.pose ? po.g.pose.th : 0); }
     this.railNow = this.rails.map(function (r) {
       var a = dynamicPos(r.pc, t), w = applyPose(r.g.pose, a.cx, a.cy);
       return { cx: w.x, cy: w.y, r: a.r, owner: r.owner };
@@ -668,6 +876,7 @@
 
   Sim.prototype.kill = function (p, type, owner) {
     if (!p.alive) return;
+    if (p.isBody) { p.alive = false; this.bev('crushed', p); return; }
     p.alive = false; p.cause = { type: type, owner: owner || 0 };
     this.ev('death', p, { cause: type, owner: owner || 0 });
   };
@@ -675,6 +884,7 @@
   Sim.prototype.step = function (dt, inputs) {
     this.t += dt;
     this._refresh(false);
+    this._portalTick();
     var i;
 
     this._world(dt);
@@ -701,11 +911,15 @@
         var so = this.solids[k];
         if (!so.oneway && !so.off && circleHit(a.hx, a.hy, 3, so)) dead = true;
       }
+      for (k = 0; k < this.bodies.length && !dead; k++) if (this.bodies[k].alive && circleHit(a.hx, a.hy, 3, this.bodies[k])) dead = true;
       for (k = 0; k < this.dyn.length && !dead; k++) if (!this.dyn[k].oneway && !this.dyn[k].off && circleObb(a.hx, a.hy, 3, this.dyn[k].o)) dead = true;
       if (a.x < -80 || a.x > W + 80 || a.y < -80 || a.y > H + 80) dead = true;
       if (dead) this.arrows.splice(i, 1);
     }
 
+    for (i = 0; i < this.bodies.length; i++) this.stepBody(this.bodies[i], dt);
+    this._heavies(dt);
+    this.all = this.bodies.length ? this.solids.concat(this.bodies.filter(function (b) { return b.alive; })) : this.solids;   // bodies are solid for players too
     for (i = 0; i < this.players.length; i++) {
       var p = this.players[i];
       if (!p.alive || p.finished) continue;
@@ -750,7 +964,83 @@
       now.push(st);
     }
     this.flameNow = now;
+    this._fans();
   };
+  // fans: two 1-tile lanes of wind, each stopped by the first solid it meets (like flames), up to 3 tiles
+  Sim.prototype._fans = function () {
+    var out = [], i, k, j, b;
+    for (i = 0; i < this.fans.length; i++) {
+      var f = this.fans[i], th = f.g.pose ? f.g.pose.th : 0, q = applyPose(f.g.pose, f.x, f.y), ang = (f.dir * 90 - 90) * Math.PI / 180 + th;
+      var dx = Math.cos(ang), dy = Math.sin(ang), tx = -dy, ty = dx;
+      for (var lane = -1; lane <= 1; lane += 2) {
+        var ox = q.x + dx * TILE / 2 + tx * lane * TILE / 2, oy = q.y + dy * TILE / 2 + ty * lane * TILE / 2, len = FAN_LEN;
+        for (var d = 2; d <= FAN_LEN; d += 4) {
+          var px = ox + dx * d, py = oy + dy * d, hit = false, probe = { x: px - 2, y: py - 2, w: 4, h: 4 };
+          for (k = 0; k < this.solids.length && !hit; k++) { b = this.solids[k]; if (b !== f.body && !b.oneway && !b.off && overlap(probe, b)) hit = true; }
+          for (k = 0; k < this.dyn.length && !hit; k++) { b = this.dyn[k]; if (b !== f.body && !b.oneway && !b.off && obbMtv(b.o, probe)) hit = true; }
+          if (hit) { len = Math.max(0, d - 2); break; }
+        }
+        out.push({ x: ox, y: oy, ang: ang, dx: dx, dy: dy, len: len, pid: f.pid, lane: lane, o: { cx: ox + dx * len / 2, cy: oy + dy * len / 2, hw: len / 2, hh: TILE / 2, c: dx, s: dy } });
+      }
+    }
+    this.fanNow = out;
+  };
+  // wind accelerates whatever is inside a lane along it, up to FAN_VMAX (k scales it for heavy things)
+  Sim.prototype._wind = function (e, dt, k) {
+    for (var i = 0; i < this.fanNow.length; i++) {
+      var l = this.fanNow[i];
+      if (l.len < 4 || !obbMtv(l.o, e)) continue;
+      var va = e.vx * l.dx + e.vy * l.dy;
+      if (va < FAN_VMAX * k) { var dv = Math.min(FAN_ACC * k * dt, FAN_VMAX * k - va); e.vx += l.dx * dv; e.vy += l.dy * dv; if (l.dy < -0.3) e.windUp = 0.1; }
+    }
+  };
+  Sim.prototype.rand = function () {                                   // small seeded generator (mulberry32)
+    var a = (this.seed = (this.seed + 0x6D2B79F5) >>> 0), t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  // portals: with two or more on the table the game links two at random, and swaps to a different pair every PORTAL_T seconds
+  Sim.prototype._portalTick = function () {
+    var n = this.portals.length, i;
+    if (n < 2) { this.portalPair = null; for (i = 0; i < n; i++) { this.portals[i].role = null; this.portals[i].closing = false; } return; }
+    if (!this.portalPair || this.t >= this.portalNext) {
+      var pairs = [], last = this.portalLast, j;
+      for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) pairs.push([i, j]);
+      var cand = pairs.filter(function (q) { return !last || q[0] !== last[0] || q[1] !== last[1]; });
+      if (!cand.length) cand = pairs;                                   // only one pair exists: it stays
+      var ch = cand[(this.rand() * cand.length) | 0];
+      this.portalPair = ch; this.portalLast = ch; this.portalNext = this.t + PORTAL_T;
+      this.events.push({ type: 'portal-open', body: true, a: ch[0], b: ch[1] });
+    }
+    for (i = 0; i < n; i++) { var po = this.portals[i]; po.role = i === this.portalPair[0] ? 'a' : i === this.portalPair[1] ? 'b' : null; po.closing = !!po.role && this.portalNext - this.t < PORTAL_WARN; }
+  };
+  // step through an open portal: you come out of the other one travelling the same way through it, with your speed turned to match its direction
+  Sim.prototype._portalTry = function (e) {
+    var pr = this.portalPair;
+    if (!pr || (e.portalCd || 0) > 0) return false;
+    var cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+    for (var k = 0; k < 2; k++) {
+      var A = this.portals[pr[k]], B = this.portals[pr[1 - k]], o = A.o;
+      var dx = cx - o.cx, dy = cy - o.cy, lx = dx * o.c + dy * o.s, ly = -dx * o.s + dy * o.c;
+      if (Math.abs(lx) > o.hw || Math.abs(ly) > o.hh) continue;
+      var ax = Math.cos(A.ang), ay = Math.sin(A.ang), atx = -ay, aty = ax, bx = Math.cos(B.ang), by = Math.sin(B.ang), btx = -by, bty = bx;
+      var vn = e.vx * ax + e.vy * ay, vt = e.vx * atx + e.vy * aty, off = dx * ax + dy * ay;
+      var sgn = Math.abs(vn) > 20 ? (vn > 0 ? 1 : -1) : (off > 0 ? -1 : 1);
+      var out = sgn * Math.max(Math.abs(vn), PORTAL_MINV), lat = clamp(dx * atx + dy * aty, -(TILE - 8), TILE - 8);
+      var half = Math.abs(bx) * e.w / 2 + Math.abs(by) * e.h / 2, dist = TILE / 2 + half + 2;
+      var nx = B.o.cx + bx * sgn * dist + btx * lat, ny = B.o.cy + by * sgn * dist + bty * lat;
+      this.pev('portal-in', e, { x: cx, y: cy, ang: A.ang });
+      e.x = nx - e.w / 2; e.y = ny - e.h / 2; e.vx = bx * out + btx * vt; e.vy = by * out + bty * vt;
+      e.onGround = false; e.groundObj = null; e.carrier = null; e.portalCd = PORTAL_CD; e.climbing = false; e.jumping = false; e.coyote = 0; e.stickCd = 0.3;
+      if (e.noGravT !== undefined && !e.isBody) e.noGravT = 0;
+      if (!e.isBody && Math.abs(e.vx) > 1) e.face = e.vx > 0 ? 1 : -1;
+      this._pushStatic(e);
+      this.pev('portal-out', e, { ang: B.ang });
+      return true;
+    }
+    return false;
+  };
+  Sim.prototype.pev = function (type, e, extra) { if (e.isBody) this.bev(type, e, extra); else this.ev(type, e, extra); };
 
   // push the player out of static solids along the shallowest axis
   Sim.prototype._pushStatic = function (p) {
@@ -866,6 +1156,7 @@
     p.prevJump = jump;
     p.jumpBuf = Math.max(0, p.jumpBuf - dt);
     p.padCd = Math.max(0, p.padCd - dt);
+    p.portalCd = Math.max(0, (p.portalCd || 0) - dt);
     p.lockT = Math.max(0, p.lockT - dt);
     p.stickCd = Math.max(0, p.stickCd - dt);
     p.cannonCd = Math.max(0, p.cannonCd - dt);
@@ -897,11 +1188,14 @@
       this._pushStatic(p);
     }
 
+    var rgo = p.onGround && p.groundObj;                              // standing on a loose body: it carries you
+    if (rgo && rgo.isBody && rgo.alive) { p.x += rgo.dx; p.y += rgo.dy; }
+
     // slime contact
     var stuck = false, floorStuck = false, stickN = null, stickG = null, iceZ = false;
     for (i = 0; i < this.zones.length; i++) {
       var z = this.zones[i];
-      if (z.coat === 'ice') {                                         // ice coat: slippery when you stand on it
+      if (z.coat === 'ice' || z.frozen) {                              // ice coat (or slime frozen by ice): slippery when you stand on it, never sticky
         m = obbMtv(z.o, p);
         if (m && m.ny < -0.5) iceZ = true;
         continue;
@@ -1000,6 +1294,7 @@
       if (hd < HOLE_R && hd > 0.01) { var pf = HOLE_PULL * (1 - hd / HOLE_R) * dt; pdx += hx / hd * pf; pdy += hy / hd * pf; }
     }
 
+    this._wind(p, dt, 1);
     p.onGround = false; p.groundObj = null; p.carrier = null;
     this._mx(p, p.vx * dt + pdx, all);
     this._my(p, p.vy * dt + pdy, all);
@@ -1039,6 +1334,7 @@
       }
     }
 
+    if (p.alive) this._portalTry(p);
     this._checks(p);
   };
 
@@ -1104,7 +1400,7 @@
 
   var API = {
     TILE: TILE, COLS: COLS, ROWS: ROWS, W: W, H: H, PW: PW, PH: PH, PIECES: PIECES, FINISH: FINISH,
-    FALL_G: FALL_G, MAXFALL: MAXFALL, G: G,
+    FALL_G: FALL_G, ANVIL_KILL: ANVIL_KILL, ANVIL_SIZE: ANVIL_SIZE, frozenMapFor: frozenMapFor, FAN_LEN: FAN_LEN, FAN_VMAX: FAN_VMAX, PORTAL_T: PORTAL_T, cellKey: cellKey, MAXFALL: MAXFALL, G: G,
     GROUND_ACC: GROUND_ACC, GROUND_TURN: GROUND_TURN, GROUND_DRAG: GROUND_DRAG, AIR_ACC: AIR_ACC, AIR_TURN: AIR_TURN, AIR_DRAG: AIR_DRAG,
     FIXED_SOLID: FIXED_SOLID, FIXED_RESERVED: FIXED_RESERVED, SLIME_PAD: SLIME_PAD,
     dims: dims, cycleRot: cycleRot, makeOcc: makeOcc, stamp: stamp, canPlace: canPlace, snap: snap,
@@ -1114,7 +1410,7 @@
     pendulumBob: pendulumBob, pendulumPivot: pendulumPivot, pistonGeom: pistonGeom, pistonOffset: pistonOffset,
     orbitPlate: orbitPlate, orbitCentre: orbitCentre, PDIR: PDIR, HOLE_R: HOLE_R, FLAME_LEN: FLAME_LEN,
     CRUMBLE_SHAKE: CRUMBLE_SHAKE, DASH_SPEED: DASH_SPEED, DASH_LOCK: DASH_LOCK, DASH_CD: DASH_CD, DASH_BLEED: DASH_BLEED, FLAME_CYCLE: FLAME_CYCLE, FLAME_OFF: FLAME_OFF, FLAME_WARN: FLAME_WARN,
-    PUSH_V: PUSH_V, PUSH_CD: PUSH_CD, PUSH_REACH: PUSH_REACH, rotCell: rotCell, randomSlimeCell: randomSlimeCell, per: per, ORBIT_R: ORBIT_R, poseOf: poseOf, applyPose: applyPose, unapplyPose: unapplyPose, obbMtv: obbMtv,
+    makePlayer: makePlayer, PUSH_V: PUSH_V, PUSH_CD: PUSH_CD, PUSH_REACH: PUSH_REACH, rotCell: rotCell, randomSlimeCell: randomSlimeCell, per: per, ORBIT_R: ORBIT_R, poseOf: poseOf, applyPose: applyPose, unapplyPose: unapplyPose, obbMtv: obbMtv,
     Sim: Sim, scoreRound: scoreRound, clamp: clamp
   };
   root.UCH = root.UCH || {};

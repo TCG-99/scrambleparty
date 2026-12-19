@@ -81,6 +81,7 @@
     switch (m.t) {
       case 'welcome':
         joined = true; me = m; hideOverlay(); renderBar();
+        var nb = document.querySelector('#nmb b'); if (nb) nb.textContent = me.name || '';
         if (m.name && m.name !== myName) { myName = m.name; try { localStorage.setItem(NAMEN, myName); } catch (e) { /* ignore */ } }
         if (st.phase === 'lobby') render();
         break;
@@ -170,7 +171,7 @@
   }
   function renderJoin() {
     bar.innerHTML = '';
-    main.innerHTML = '<div class="center"><h1>' + esc(T('app.title')) + '</h1>' + nickBox('nm') +
+    main.innerHTML = '<div class="center"><img class="logo" src="assets/logo.svg" alt="' + esc(T('app.title')) + '">' + nickBox('nm') +
       '<button id="go" class="big">' + esc(T('ctrl.join')) + '</button><p id="msg"></p></div>';
     var go = document.getElementById('go'), nm = document.getElementById('nm');
     go.onclick = function () {
@@ -178,18 +179,39 @@
       go.disabled = true; connect();
     };
   }
+  // the lobby is playable: same pad as the game, with a name button instead of GIVE UP
   function renderLobby() {
-    main.innerHTML = '<div class="center"><h1>' + esc(T('ctrl.in')) + '</h1><p>' + esc(T('ctrl.waitStart')) + '</p>' +
-      '<div class="nick">' + nickBox('nm2') + '<button id="sv" class="big alt">' + esc(T('ctrl.save')) + '</button></div>' +
-      '<p class="small">' + esc(T('ctrl.tipSideways')) + '</p></div>';
+    giveHeld = false;
+    main.innerHTML = '<div class="zones run"><div id="pad" class="zone pad"><div class="half l">&#9664;</div><div class="half r">&#9654;</div></div>' +
+      '<div class="mid"><button id="psh" class="psh" type="button">' + esc(T('ctrl.push')) + '</button>' +
+      '<button id="nmb" class="nmb" type="button"><span>&#9998;</span><b>' + esc(me.name || '') + '</b></button><small>' + esc(T('ctrl.lobbyHint')) + '</small></div>' +
+      '<div id="jmp" class="zone jump"><div class="bigbtn">' + esc(T('ctrl.jump')) + '</div></div></div>';
+    bindPad(document.getElementById('pad'));
+    bindJump(document.getElementById('jmp'));
+    bindPush();
+    document.getElementById('nmb').onclick = openNameEditor;
+  }
+  function bindPush() {
+    var psh = document.getElementById('psh');
+    psh.addEventListener('pointerdown', function (e) { e.preventDefault(); psh.classList.add('on'); buzz(25); send({ t: 'push' }); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { psh.addEventListener(n, function () { psh.classList.remove('on'); }); });
+  }
+  function openNameEditor() {
+    resetInput();
+    var m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = '<div class="mbox"><div class="nick">' + nickBox('nm2') + '<button id="sv" class="big alt">' + esc(T('ctrl.save')) + '</button></div></div>';
+    main.appendChild(m);
     var nm = document.getElementById('nm2'), sv = document.getElementById('sv');
+    function close() { if (m.parentNode) m.parentNode.removeChild(m); }
     function save() {
       var v = nm.value.replace(/\s+/g, ' ').trim().slice(0, 14);
       if (v && v !== me.name) send({ t: 'rename', name: v });
-      nm.blur();
+      close();
     }
     sv.onclick = save;
     nm.onkeydown = function (e) { if (e.key === 'Enter') save(); };
+    m.addEventListener('pointerdown', function (e) { if (e.target === m) close(); });
+    nm.focus();
   }
 
   function waitingFor(active) {
@@ -293,9 +315,7 @@
     bindPad(document.getElementById('pad'));
     bindJump(document.getElementById('jmp'));
     bindGiveUp(document.getElementById('gup'));
-    var psh = document.getElementById('psh');
-    psh.addEventListener('pointerdown', function (e) { e.preventDefault(); psh.classList.add('on'); buzz(25); send({ t: 'push' }); });
-    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { psh.addEventListener(n, function () { psh.classList.remove('on'); }); });
+    bindPush();
   }
 
   function renderScore() {

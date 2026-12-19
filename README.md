@@ -18,7 +18,7 @@ An Ultimate Chicken Horse-style party game. The desktop tab is the game screen (
 
 4. Players scan the QR code on the lobby screen (same wifi), enter a name and tap **Join game**. Turn the phone sideways.
 
-5. Press **START** (or Space/Enter) on the host screen.
+5. Press **START** (or Enter) on the host screen. While you wait the lobby is playable (see below).
 
 PeerJS's free cloud server is used only to introduce the devices, so the desktop and phones need internet access (the in-tab debug controller below does not). The game traffic then goes directly between devices over your wifi. `lib/` contains vendored copies of PeerJS and the QR library, so no CDN is used.
 
@@ -87,7 +87,7 @@ Rotating a spinner picks its starting angle and spin direction (the Moving Platf
 
 ## Testing without phones
 
-These keys are deliberately not shown anywhere in the game UI. On the lobby screen press **T** to add a keyboard + mouse player (click its row to rename it); Space skips the score screen.
+These keys are deliberately not shown anywhere in the game UI. On the lobby screen press **T** to add a keyboard + mouse player (click its row to rename it); Space skips the score screen. In the lobby Space jumps, so start with Enter or the START button.
 
 - **Run:** arrows/WASD move, Space/Up/W jump.
 - **Pick:** click a piece (or press 1-9).
@@ -206,7 +206,7 @@ iOS Safari ignores `user-scalable=no`, so `touchguard.js` blocks pinch and doubl
 - Placing: at 6 s left the phone buzzes and PLACE pulses, and the host shows "Auto-places in N" (or "Not on a valid spot!") on each ghost. At zero, any piece sitting on a valid spot is placed there (`autoPlaceAll`). Pieces on invalid spots are discarded as before.
 
 ## Gameplay changes (v1.0.10)
-- **Ferris Wheel**: four 2x1 platforms on a circle inside a 7x6 area (only the platforms are solid). Rotating the piece before placing flips the spin direction.
+- **Ferris Wheel**: four 2x1 platforms on a circle of radius 2 inside a 6x5 area (only the platforms are solid). The radius is a whole number of tiles so every plate rests exactly on grid cells (a half-tile radius could not). Rotating the piece before placing flips the spin direction. Each plate is its own thing for coats and glue: you can coat any of the four, and anything slimed to a plate rides that plate. Glue a plate to the ground and only that plate stops. Two plates glued into one group move as one (`layout.plateGroups`). Test: `node tools/test-wheel.js`.
 - **Conveyor** rotates four ways. Standing up (1x4), its left and right faces run opposite ways and carry you up or down (in the air, or on the ground when you lean into it). A belt is a loop: the top runs one way, the underside the other, and the two short ends run up and down (on a flat belt the left end carries you up and the right end down when its top runs right; on a standing belt the top end pushes along and the bottom end back).
 - **Ladder** (1x3, helper): hold JUMP (or the up/down keys) near it to grab, JUMP climbs, letting go slides down slowly, left/right steps off (JUMP + direction jumps off). Reaching the top pops you out.
 - **Moving platform, piston, rail saw** only reserve the cells they occupy at rest, so you can build inside their path. Platform and piston stop at whatever is in the way (the swing shortens to the free tiles, `pc.lim`); the saw cuts through everything.
@@ -217,3 +217,22 @@ iOS Safari ignores `user-scalable=no`, so `touchguard.js` blocks pinch and doubl
 ## Push and slimed platforms (v1.0.13)
 - **Push**: shove whoever is right in front of you (within ~20 px, the way you face). They fly away from you with a small hop and lose control for 0.3 s. 0.9 s cooldown (a miss costs the same). Phone: PUSH button above GIVE UP. Keyboard: X or Shift. Gamepad: Square or Circle during the run. Shoving gives no points by itself.
 - **Slimed platforms**: about 22% of platforms (planks, blocks and shaped platforms) arrive with one random block already slimed (`SLIME_CHANCE` in host.js). The slime shows on the pick card, on the phone, and on the ghost while you place it (the mark turns with the piece). When placed, it becomes a normal slime blob on that cell, so it sticks to players and glues neighbours like any other slime.
+
+## Playable lobby and logo
+
+While people join, the lobby is a small arena (`LOBBY_PIECES` in `host.js`) you can run around in: floor planks with a 4-tile gap, a ladder, floating platforms, a conveyor and a flag. Everyone who joins (phone, keyboard or gamepad) spawns at START and can run, jump, climb and shove (PUSH). Falling into the gap respawns you; touching the flag throws confetti and respawns you. Nothing scores in the lobby. Phones get the usual pad, jump and PUSH buttons plus a name button (✎) to rename. Space no longer starts the game (it jumps); use Enter or START. The logo is `assets/logo.svg`, shown on the landing page, the host lobby and the phone join screen. `lobbyplay.js` style test: join, run, jump, shove, die in the gap, respawn, Enter starts.
+
+## Connected coats, frozen slime, anvil (v1.0.15)
+
+- **Connected coats:** neighbouring cells of the same coat (slime, ice, spikes) draw as one surface: no inner outlines, rounded corners only on the outside, drips/icicles only off free undersides, spikes only on free sides. Coats of different glued groups never join (they can move apart). Code: `coatBlob`, `coatSets`, `coatNb` in `render.js`.
+- **Frozen slime:** slime on an ice platform, or slime and an ice coat on the same cell (either one first), freezes. Frozen slime still glues pieces together, but is no longer sticky to players and is slippery to stand on. It is drawn pale teal with icicles. A cell can now hold one slime and one ice coat; spikes still need a bare block. `isFrozenCell` / `frozenMapFor` in `sim.js`; zones carry `frozen`.
+- **Bodies:** `Sim.bodies` are loose physical objects that obey the same rules as players: gravity, solids, riding the platform they stand on (a spinner carries them and tips them off), conveyors, ice, slime, bounce pads, dash panels, cannons, black holes. They are solid for players (you can stand on one and it carries you). Add a new kind with an entry in `BODY_KINDS`, a `makeBody` call in the piece setup and a draw case.
+- **Anvil** (hazard, 1x1): falls when the round starts; deadly while moving at 230 px/s or more (so a resting anvil is a safe block). Alone it is a free body. If slime glues it to anything it hangs on as a solid block of its group instead (`Sim.heavies`) and kills what it swings into when its group moves fast. Arrows stop on it. Death cause `anvil` credits the placer.
+- Test: `node tools/test-anvil.js`.
+
+## Fan and portals (v1.0.17)
+
+- **Ferris wheel** is now radius 2 (6x5 area); the plates still rest on whole grid cells.
+- **Fan** (helper, 2x1, rotates 4 ways): two 1-tile lanes of wind leave the "up" side, up to 3 tiles, each stopped by the first solid it meets (like the flame jet). Players inside a lane are accelerated along it up to `FAN_VMAX`; loose objects get a fraction (`windK`, 0.5 for the anvil, so it nudges but cannot lift one). The wind turns with the fan's group (a fan slimed to a spinner sweeps). Preview shows the 3-tile reach while placing. Code: `Sim._fans`, `Sim._wind`.
+- **Portal** (helper, 1x2 door frame, rotates 4 ways, no hitbox): needs at least two on the table, and the pool always deals them in pairs. The game links two at random (orange end and blue end) and swaps to a different pair every `PORTAL_T` (6 s), never the same pair twice in a row unless there is only one pair; the open pair flickers for the last 0.8 s. The random pick is seeded from the pieces, so tests repeat. Players and loose objects whose centre enters an open door come out of the other one, travelling the same way through it. Speed is turned with the doors: walking into a vertical door drops you out of a horizontal one, and falling into a horizontal door shoots you sideways out of a vertical one. A minimum exit speed (`PORTAL_MINV`) and a short re-entry delay (`PORTAL_CD`) stop ping-ponging. Doors glued to a spinner turn with it. Code: `Sim._portalTick`, `Sim._portalTry`.
+- Tests: `node tools/test-fanportal.js`, `node tools/test-wheel.js`.
