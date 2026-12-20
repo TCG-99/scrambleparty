@@ -828,7 +828,7 @@
     wp.forEach(function (pc) { R.drawPiece(ctx, pc, tWorld, { layout: L, poseT: poseT, sim: running ? ws : null }); });
     fading.forEach(function (f) { R.drawPiece(ctx, f.pc, clock, { layout: fadeLayout, poseT: 0, alpha: Math.max(0, f.ttl / 0.7) * 0.8, noRing: true, noDot: true }); });
     R.drawLinks(ctx, L, tWorld, poseT);
-    if (running) { R.drawFlames(ctx, ws, tWorld); R.drawFans(ctx, ws, tWorld); }
+    if (running) { R.drawFlames(ctx, ws, tWorld); R.drawZaps(ctx, ws, tWorld); R.drawFans(ctx, ws, tWorld); }
     rings.forEach(function (g) {
       ctx.save(); ctx.globalAlpha = Math.max(0, 1 - g.t / 0.6);
       ctx.fillStyle = 'rgba(255,200,110,.35)'; ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, 7); ctx.fill();

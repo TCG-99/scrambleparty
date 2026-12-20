@@ -68,7 +68,7 @@ s = new Sim(); s.setup([pk, sl4], P);
 ck('slime on plank is sticky', s.zones.some(z => z.coat === 'slime' && !z.frozen));
 id = 1; const pk2 = mk('plank3', 12, 17), sl5 = mk('slime', 13, 17), ic5 = mk('icecoat', 13, 17);
 ck('ice coat can go on slime', U.canPlaceCoat([pk2, sl5], 'icecoat', 13, 17, 0));
-ck('slime cannot go on slime', !U.canPlaceCoat([pk2, sl5], 'slime', 13, 17, 0));
+ck('slime on slime makes super slime (once)', U.canPlaceCoat([pk2, sl5], 'slime', 13, 17, 0));
 s = new Sim(); s.setup([pk2, sl5, ic5], P);
 ck('ice coat freezes slime beneath', s.zones.some(z => z.coat === 'slime' && z.frozen));
 ck('slime can go on ice coat', U.canPlaceCoat([pk2, ic5], 'slime', 13, 17, 0));

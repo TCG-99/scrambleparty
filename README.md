@@ -243,3 +243,35 @@ Hazard, 1x2, rotates 4 ways: a scaffold (solid, stays put, can be coated) plus a
 
 ## Slime block (v1.0.19)
 A 2x2 helper (the platform version of Ice). It has **no hitbox**: you walk into it, sink at about 46 px/s, and drop out of the bottom if nothing is under it. Inside it you run at slime speed (0.45x) and hop at slime strength (0.62x), and you can always jump out (coyote is refreshed). Loose bodies (anvils, ...) sink slowly too. It glues to everything it touches, like slime does, so a block touching the ground is part of the ground, and one touching a mover rides it and carries you. Arrows, rockets and fire pass through it. Coats can't be placed on it. Test: `node tools/test-goo.js`.
+
+### Coats stack (v1.0.20)
+- **Ice on a slime block freezes that cell** into a hard, slippery ice block (the other cells stay goo). Frozen goo is solid: rockets explode on it, players stand on it.
+- **Slime on slime = super slime** (cap: two layers). Run 0.25x, jump 0.43x, climbs slower. Slime on a slime block = **super goo**: sinks at ~23 px/s.
+- **Ice on ice = super ice**: ice coat on an ice platform, or two ice coats on one cell. Turns and stops far more slowly (turn x0.45, drag x0.35).
+- **Spike coat** can go on a slime block (sinking into it hurts). Spikes still need a bare cell, so no spikes on slimed cells.
+- Rockets fly straight through unfrozen goo (soft), and still explode on anything hard.
+- Tests: `tools/test-goo2.js`.
+
+## Tesla coil and conductive metal (v1.0.21)
+- **Tesla Coil** (hazard, 1x1, 4 rotations): its own cycle of 3.7 s (1.6 s off, 0.7 s charging sparks, 1.4 s bolt). The bolt is 4 tiles long and stops at the first solid, like the flame jet. Standing in it kills.
+- **Metal conducts.** Tagged `metal: true` in `PIECES`: spikes, spike strips, big saw, saw block, crossbow, conveyor, ladder, anvil, cannon, fan, rocket launcher scaffold. If the bolt reaches a metal piece it becomes electric, and so does any metal touching it (flood fill over touching cells, also across moving groups). Touching electric metal kills; plain platforms (stone) do not conduct and stop the bolt, so they also break a chain.
+- A rocket caught in a bolt or touching electric metal detonates.
+- The slime block is drawn with the same texture as the slime coat (two layers deep; super goo is darker).
+- Tests: `tools/test-tesla.js`.
+
+## Electricity update (v1.0.22)
+- **Insulation:** a slime or ice coat on a metal cell insulates it. The bolt stops there, the cell is never electric and passes nothing on. (A piece conducts as one unit, so the uncoated cells of the same piece stay live.)
+- **Spike coats are metal:** a spike coat on a stone block conducts, and is lethal when electric.
+- **Overclock:** electrified machines run 1.8x for as long as current flows plus 1 s (smooth ramp). Applies to conveyors (belt speed), fans (wind force), crossbows (fire rate), saw blocks (orbit) and the motors (mover, spinner, pendulum, piston; their clocks run ahead via `group.tAdd`). Motors, and the ladder, are now tagged metal too.
+- Electric glow and arcs are painted on a scratch layer and masked by the pieces' own silhouettes (no grid).
+- The ladder is drawn as steel.
+- Climbing a ladder uses the climb sprites (alternating while moving); shoving uses the new shove sprite.
+- **Custom art lives apart from Kenney's pack:** `assets/characters-custom/` (shove SVGs, the generator script and a README). `assets/characters/` stays the unmodified pack.
+- Tests: `tools/test-tesla.js` (insulation, spike coats, overclock).
+
+## Electricity, round 3 (v1.0.23)
+- **Ferris wheel** conducts as one unit (a bolt on any plate electrifies all four plates) and overclocks, every plate's clock advancing together so they stay evenly spaced.
+- **Flame jets** are metal: they conduct, and an electrified jet cycles 1.8x faster (overclock, +1 s after the current stops).
+- **Portals** conduct. An electrified frame of an *active* portal electrifies the other end of the pair (an inactive/lone portal only conducts locally). Portals do not overclock.
+- The **ladder** is wood again and no longer conducts.
+- Tests: `tools/test-tesla.js` (wheel, flame, portal, ladder).

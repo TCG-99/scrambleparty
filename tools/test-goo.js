@@ -29,7 +29,7 @@ const IN = (o) => ({ 1: o });
 { id = 1; const g = mk('slimeblock', 10, 17); const s = new Sim(); s.setup([g], P);
   ck('a block touching the ground platform is glued to the world (static)', s.layout.groupOf[g.id].isStatic); }
 // 6. no coats on it
-{ id = 1; const g = mk('slimeblock', 10, 10); ck('coats cannot go on a slime block', !U.canPlaceCoat([g], 'slime', 10, 10, 0) && !U.canPlaceCoat([g], 'icecoat', 10, 10, 0) && !U.canPlaceCoat([g], 'spikecoat', 10, 10, 0)); }
+{ id = 1; const g = mk('slimeblock', 10, 10); ck('every coat can go on a slime block', U.canPlaceCoat([g], 'slime', 10, 10, 0) && U.canPlaceCoat([g], 'icecoat', 10, 10, 0) && U.canPlaceCoat([g], 'spikecoat', 10, 10, 0)); }
 // 7. loose bodies sink too (an anvil dropped in)
 { id = 1; const g = mk('slimeblock', 16, 12), an = mk('anvil', 16, 6); const s = new Sim(); s.setup([g, an], P); const b = s.bodyOf[an.id];
   let maxvy = 0, inb = 0; for (let i = 0; i < 60 * 4; i++) { s.step(1 / 60, {}); if (b.alive && b.y + b.h * 0.6 > 12 * 32 + 6 && b.y + b.h * 0.6 < 14 * 32) { if (++inb > 3) maxvy = Math.max(maxvy, b.vy); } }

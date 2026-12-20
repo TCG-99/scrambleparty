@@ -26,9 +26,11 @@
   var FAN_LEN = 3 * TILE, FAN_ACC = 2800, FAN_VMAX = 360;                 // fan: wind reach, push strength, speed it stops adding at
   var PORTAL_T = 6.0, PORTAL_WARN = 0.8, PORTAL_CD = 0.45, PORTAL_MINV = 150;   // portals: how long a pair stays open, closing flicker, re-entry delay, minimum exit speed
   var ROCKET_DELAY = 1.6, ROCKET_ACC = 260, ROCKET_V = 300, ROCKET_R = 78, ROCKET_L = 32, ROCKET_A = 26;   // rocket: launch delay, ramp-up, cruise speed, blast radius, body length/width
-  var GOO_SINK = 46, GOO_MAXVX = 0.45;                                       // slime block: sink speed (px/s) and run speed factor
+  var GOO_SINK = 46, SUP_RUN = 0.55, SUP_JUMP = 0.7, SUPICE_TURN = 0.45, SUPICE_DRAG = 0.35;                                       // slime block: sink speed (px/s) and run speed factor
   var ANVIL_G = 2100, ANVIL_MAX = 900, ANVIL_KILL = 230, ANVIL_SIZE = 30, ANVIL_FRIC = 2600;   // anvil: heavy fall, kills above this speed
   var CRUMBLE_SHAKE = 0.55, CRUMBLE_GONE = 3.5;
+  var OVER_K = 1.8, OVER_HOT = 1.0;                                                       // electrified machines run 1.8x for as long as the current flows + 1 s
+  var ZAP_CYCLE = 3.7, ZAP_OFF = 1.6, ZAP_WARN = 0.7, ZAP_LEN = 4 * 32;                   // tesla coil: its own period (bolt on for 1.4 s)
   var FLAME_CYCLE = 3.0, FLAME_OFF = 1.3, FLAME_WARN = 0.5, FLAME_LEN = 3.5 * TILE;
 
   // rots = allowed rotation steps (default all four)
@@ -45,23 +47,23 @@
     hook:     { name: 'Hook Platform',   cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[0, 0], [0, 1], [1, 1], [2, 1]] },
     hookr:    { name: 'Reverse Hook',    cat: 'platform', kind: 'solid',    w: 3, h: 2, group: 'shape', cells: [[2, 0], [0, 1], [1, 1], [2, 1]] },
     oneway:   { name: 'Jump-Through',    cat: 'platform', kind: 'oneway',   w: 3, h: 1 },
-    mover:    { name: 'Moving Platform', cat: 'platform', kind: 'mover',    w: 6, h: 1, period: 4.76, reserve: 'rest', tip: 'Slides back and forth along its track. Pieces placed in the way stop it' },
-    spinner3: { name: 'Spinner',         cat: 'platform', kind: 'spinner',  w: 3, h: 3, len: 3, period: 3.92,
+    mover:    { name: 'Moving Platform', metal: true, cat: 'platform', kind: 'mover',    w: 6, h: 1, period: 4.76, reserve: 'rest', tip: 'Slides back and forth along its track. Pieces placed in the way stop it' },
+    spinner3: { name: 'Spinner', metal: true,         cat: 'platform', kind: 'spinner',  w: 3, h: 3, len: 3, period: 3.92,
                 tip: 'Rotating bar (3x3 area)' },
-    spinner5: { name: 'Big Spinner',     cat: 'platform', kind: 'spinner',  w: 5, h: 5, len: 5, period: 6.34,
+    spinner5: { name: 'Big Spinner', metal: true,     cat: 'platform', kind: 'spinner',  w: 5, h: 5, len: 5, period: 6.34,
                 tip: 'Rotating bar (5x5 area)' },
-    spikes:   { name: 'Spikes',          cat: 'hazard',   kind: 'spikes',   w: 1, h: 1 },
-    spikes3:  { name: 'Spike Strip',     cat: 'hazard',   kind: 'spikes',   w: 3, h: 1 },
-    saw:      { name: 'Big Saw',         cat: 'hazard',   kind: 'saw',      w: 2, h: 2, rots: [0] },
-    sawblock: { name: 'Saw Block',      cat: 'hazard',   kind: 'sawblock', w: 1, h: 1, rots: [0, 1, 2, 3],
+    spikes:   { name: 'Spikes', metal: true,          cat: 'hazard',   kind: 'spikes',   w: 1, h: 1 },
+    spikes3:  { name: 'Spike Strip', metal: true,     cat: 'hazard',   kind: 'spikes',   w: 3, h: 1 },
+    saw:      { name: 'Big Saw', metal: true,         cat: 'hazard',   kind: 'saw',      w: 2, h: 2, rots: [0] },
+    sawblock: { name: 'Saw Block', metal: true,      cat: 'hazard',   kind: 'sawblock', w: 1, h: 1, rots: [0, 1, 2, 3],
                 tip: 'Solid block with a saw orbiting it on an arm you can slip through. Stand on the block or beside it and time it' },
     railsaw:  { name: 'Rail Saw',        cat: 'hazard',   kind: 'railsaw',  w: 5, h: 1, rots: [0, 1], period: 2.82, reserve: 'rest', tip: 'A saw on a rail that cuts straight through anything in its way' },
-    turret:   { name: 'Crossbow',        cat: 'hazard',   kind: 'turret',   w: 1, h: 1 },
+    turret:   { name: 'Crossbow', metal: true,        cat: 'hazard',   kind: 'turret',   w: 1, h: 1 },
     bounce:   { name: 'Bounce Pad',      cat: 'helper',   kind: 'bounce',   w: 1, h: 1 },
     ice:      { name: 'Ice',             cat: 'helper',   kind: 'ice',      w: 4, h: 1, rots: [0] },
     slimeblock: { name: 'Slime Block',     cat: 'helper',   kind: 'goo',      w: 2, h: 2, rots: [0],
                  tip: 'A 2x2 lump of slime you sink through. Gloopy to move in, and it glues whatever touches it' },
-    conveyor: { name: 'Conveyor',        cat: 'helper',   kind: 'conveyor', w: 4, h: 1, rots: [0, 1, 2, 3], tip: 'Pushes you along. Stood on its end, each side pushes you its own way' },
+    conveyor: { name: 'Conveyor', metal: true,        cat: 'helper',   kind: 'conveyor', w: 4, h: 1, rots: [0, 1, 2, 3], tip: 'Pushes you along. Stood on its end, each side pushes you its own way' },
     ladder:   { name: 'Ladder',          cat: 'helper',   kind: 'ladder',   w: 1, h: 3, rots: [0], tip: 'Hold JUMP to climb, let go to slide down' },
     slime:    { name: 'Slime Blob',      cat: 'helper',   kind: 'coat', coat: 'slime', w: 1, h: 1,
                 tip: 'Drop ON a piece: sticky + glue' },
@@ -77,34 +79,36 @@
                   tip: 'Drop ON a piece: it becomes spiky' },
     // ---- more motors (anything glued to them rides along) ----
     // a rod (no hitbox) holding a heavy slab ("bob"). Only the slab is solid. The sweep area is reserved (slab corners dip ~0.3 tile below it).
-    pendulum3: { name: 'Pendulum',         cat: 'platform', kind: 'pendulum', w: 7, h: 4, bob: 3, amp: 0.75, period: 2.69, rots: [0],
+    pendulum3: { name: 'Pendulum', metal: true,         cat: 'platform', kind: 'pendulum', w: 7, h: 4, bob: 3, amp: 0.75, period: 2.69, rots: [0],
                  tip: 'Swinging slab you can ride (7x4 area)' },
-    pendulum5: { name: 'Big Pendulum',     cat: 'platform', kind: 'pendulum', w: 9, h: 5, bob: 5, amp: 0.55, period: 3.35, rots: [0],
+    pendulum5: { name: 'Big Pendulum', metal: true,     cat: 'platform', kind: 'pendulum', w: 9, h: 5, bob: 5, amp: 0.55, period: 3.35, rots: [0],
                  tip: 'Wide slow swinging slab (9x5 area)' },
-    piston:    { name: 'Piston',           cat: 'platform', kind: 'piston',   w: 1, h: 5, period: 3.46, reserve: 'rest',
+    piston:    { name: 'Piston', metal: true,           cat: 'platform', kind: 'piston',   w: 1, h: 5, period: 3.46, reserve: 'rest',
                  tip: 'Punches out up to 3 tiles. Pieces placed in the way stop it' },
-    orbit:     { name: 'Ferris Wheel',     cat: 'platform', kind: 'orbit',    w: 6, h: 5, rots: [0, 2], period: 8.26,
+    orbit:     { name: 'Ferris Wheel', metal: true,     cat: 'platform', kind: 'orbit',    w: 6, h: 5, rots: [0, 2], period: 8.26,
                  tip: 'Four platforms circling a 6x5 area. Rotate to change the spin' },
     crumble3:  { name: 'Crumbling Plank',  cat: 'platform', kind: 'crumble',  w: 3, h: 1,
                  tip: 'Falls away after you land' },
     crumble2:  { name: 'Crumbling Block',  cat: 'platform', kind: 'crumble',  w: 2, h: 2,
                  tip: 'Falls away after you land' },
     // ---- more hazards / helpers ----
-    flame:     { name: 'Flame Jet',        cat: 'hazard',   kind: 'flame',    w: 1, h: 1,
+    flame:     { name: 'Flame Jet', metal: true,        cat: 'hazard',   kind: 'flame',    w: 1, h: 1,
                  tip: 'Pulses fire, 3.5 tiles long' },
+    tesla:     { name: 'Tesla Coil',       cat: 'hazard',   kind: 'tesla',    w: 1, h: 1,
+                 tip: 'Fires a bolt 4 tiles long. Metal it touches (saws, spikes, conveyors, anvils, fans...) turns electric too, and so does anything metal touching that' },
     blackhole: { name: 'Black Hole',       cat: 'hazard',   kind: 'blackhole', w: 2, h: 2, rots: [0],
                  tip: 'Pulls you in. Don\'t get close' },
     dash:      { name: 'Dash Panel',      cat: 'helper',   kind: 'dash',     w: 1, h: 1, rots: [0, 1, 2, 3, 4, 5, 6, 7],
                  tip: 'Floating booster: shoves you along its arrow (8 directions)' },
-    cannon:    { name: 'Cannon',           cat: 'helper',   kind: 'cannon',   w: 2, h: 2, rots: [0, 1, 2, 3, 4, 5, 6, 7],
+    cannon:    { name: 'Cannon', metal: true,           cat: 'helper',   kind: 'cannon',   w: 2, h: 2, rots: [0, 1, 2, 3, 4, 5, 6, 7],
                  tip: 'Run in to be fired along its aim (8 directions)' },
-    anvil:     { name: 'Anvil',            cat: 'hazard',   kind: 'anvil',    w: 1, h: 1, rots: [0],
+    anvil:     { name: 'Anvil', metal: true,            cat: 'hazard',   kind: 'anvil',    w: 1, h: 1, rots: [0],
                  tip: 'Drops when the round starts and crushes whoever is under it. Slime it to something and it hangs on' },
-    fan:       { name: 'Fan',              cat: 'helper',   kind: 'fan',      w: 2, h: 1, rots: [0, 1, 2, 3],
+    fan:       { name: 'Fan', metal: true,              cat: 'helper',   kind: 'fan',      w: 2, h: 1, rots: [0, 1, 2, 3],
                  tip: 'Blows a steady wind up to 3 tiles. Platforms in the way block it. Rotate to aim it' },
-    portal:    { name: 'Portal',           cat: 'helper',   kind: 'portal',   w: 1, h: 2, rots: [0, 1, 2, 3],
+    portal:    { name: 'Portal', metal: true,           cat: 'helper',   kind: 'portal',   w: 1, h: 2, rots: [0, 1, 2, 3],
                  tip: 'A door frame. The game links two portals at random and swaps the pair every few seconds. A lone portal does nothing' },
-    rocket:    { name: 'Rocket Launcher',  cat: 'hazard',   kind: 'rocket',   w: 1, h: 2, rots: [0, 1, 2, 3],
+    rocket:    { name: 'Rocket Launcher', metal: true,  cat: 'hazard',   kind: 'rocket',   w: 1, h: 2, rots: [0, 1, 2, 3],
                  tip: 'A rocket on a scaffold. It lifts off after a moment and flies straight. Explodes when its tip hits something or a hazard hits it. You can ride it' },
     // ---- chaos: removes pieces when the building phase ends ----
     bomb1:     { name: 'Small Bomb',       cat: 'chaos',    kind: 'bomb',     w: 1, h: 1, radius: 2.0, rots: [0],
@@ -362,7 +366,7 @@
       for (var r = b.r0; r <= b.r1; r++) for (var c = b.c0; c <= b.c1; c++) owner[cellKey(c, r)] = WORLD;
     });
     pieces.forEach(function (pc) {
-      if (isCoat(pc.type)) footprintCells(pc).forEach(function (cl) { var ck = cellKey(cl[0], cl[1]); (slimed[ck] = slimed[ck] || {})[PIECES[pc.type].coat] = true; });
+      if (isCoat(pc.type)) footprintCells(pc).forEach(function (cl) { var ck = cellKey(cl[0], cl[1]); var sk = (slimed[ck] = slimed[ck] || {}), cn = PIECES[pc.type].coat; sk[cn] = (sk[cn] || 0) + 1; });
       else if (PIECES[pc.type].kind === 'orbit') orbitCells(pc).forEach(function (q) { var ck = cellKey(q.c[0], q.c[1]); owner[ck] = pc; plate[ck] = q.k; });
       else restCells(pc).forEach(function (cl) { owner[cellKey(cl[0], cl[1])] = pc; });
     });
@@ -373,6 +377,9 @@
   // a coat must lie entirely on cells of existing pieces (or the start/goal ground) and not on another coat.
   // Spike coat is not allowed on the start/goal ground (it would kill everyone at the spawn).
   // the cells of a coat that really sit on a piece. Strips are forgiving: bad cells are just ignored when it lands.
+  // a coat on a host that is already the same stuff counts one level up: ice on an ice platform, slime on a slime block (two levels is the cap)
+  function coatBase(m, k, coat) { var h = m.owner[k]; if (!h || h === WORLD) return 0; var kd = PIECES[h.type].kind; return (coat === 'ice' && kd === 'ice') || (coat === 'slime' && kd === 'goo') ? 1 : 0; }
+  function coatLvl(m, k, coat) { var on = m.slimed[k]; return Math.min(2, ((on && on[coat]) || 0) + coatBase(m, k, coat)); }
   function coatValidCells(pieces, type, gx, gy, r) {
     var d = dims(PIECES[type], r), spike = PIECES[type].coat === 'spike', out = [];
     if (gx < 0 || gy < 0 || gx + d.w > COLS || gy + d.h > ROWS) return out;
@@ -380,7 +387,7 @@
     for (var y = gy; y < gy + d.h; y++) for (var x = gx; x < gx + d.w; x++) {
       var k = cellKey(x, y);
       var on = m.slimed[k], coat = PIECES[type].coat;
-      if (!m.owner[k] || (m.owner[k] !== WORLD && PIECES[m.owner[k].type].kind === 'goo') || (on && (on[coat] || on.spike || spike))) continue;          // slime and ice can share a cell (that freezes the slime); spikes want a bare block
+      if (!m.owner[k] || (on && ((on[coat] || 0) + coatBase(m, k, coat) >= 2 || on.spike || spike)) || (!on && coatBase(m, k, coat) >= 2)) continue;     // slime/ice stack once into the "super" version; spikes want a bare block          // slime and ice can share a cell (that freezes the slime); spikes want a bare block
       if (spike && m.owner[k] === WORLD) continue;
       out.push([x, y]);
     }
@@ -498,7 +505,14 @@
     groups.forEach(function (g) { if (g.motor && !g.isStatic) limitTrack(g, real); });
     coats.forEach(function (s) { s.g = grp(s.hostId); groupOf[s.pc.id] = s.g; });
     links.forEach(function (l) { l.g = grp(l.hostId); });
-    return { groups: groups, groupOf: groupOf, plateGroups: plateGroups, slimes: slimes, coats: coats, links: links, world: world, jammedSet: jammedSet };
+    var lvl = { slime: {}, ice: {} }, gooInfo = {}, gooSet = {};                    // per-cell strength of slime and ice, and which slime-block cells are frozen
+    coats.forEach(function (cs) { if (cs.coat !== 'spike') cs.cells.forEach(function (cl) { var ck = cellKey(cl[0], cl[1]); lvl[cs.coat][ck] = coatLvl(m, ck, cs.coat); }); });
+    real.forEach(function (pc) {
+      if (PIECES[pc.type].kind !== 'goo') return;
+      footprintCells(pc).forEach(function (cl) { gooSet[cellKey(cl[0], cl[1])] = true; });
+      gooInfo[pc.id] = footprintCells(pc).map(function (cl) { var ck = cellKey(cl[0], cl[1]), on = m.slimed[ck]; return { c: cl[0], r: cl[1], frozen: !!(on && on.ice), lvl: on && on.slime ? 2 : 1 }; });
+    });
+    return { groups: groups, groupOf: groupOf, plateGroups: plateGroups, slimes: slimes, coats: coats, links: links, world: world, jammedSet: jammedSet, lvl: lvl, gooInfo: gooInfo, gooCellSet: gooSet };
   }
 
   // moving platforms and pistons stop at whatever is in their way: how many tiles of their track are really free?
@@ -526,6 +540,7 @@
   // Pose of a group at time t: rotate by th about (px,py), then translate by (tx,ty). null = not moving.
   function poseOf(g, t) {
     if (!g || g.isStatic || !g.motor) return null;
+    t += g.tAdd || 0;                                                   // overclocked machines run ahead of the clock
     var mo = g.motor, def = PIECES[mo.type];
     if (def.kind === 'mover') {
       var a = dynamicPos(mo, t);
@@ -584,14 +599,14 @@
   }
 
   /* ---------- simulation ---------- */
-  function Sim() { this.players = []; this.events = []; this.t = 0; this.arrows = []; this.finishCount = 0; this.solids = []; this.all = []; this.dyn = []; this.crumbles = []; this.crumbleOf = {}; this.flames = []; this.flameNow = []; this.cannons = []; this.holes = []; this.dashes = []; this.bodies = []; this.bodyOf = {}; this.heavies = []; this.fans = []; this.fanNow = []; this.portals = []; this.portalOf = {}; this.portalPair = null; this.portalLast = null; this.portalNext = 0; this.seed = 1; }
+  function Sim() { this.players = []; this.events = []; this.t = 0; this.arrows = []; this.finishCount = 0; this.solids = []; this.all = []; this.dyn = []; this.crumbles = []; this.crumbleOf = {}; this.flames = []; this.flameNow = []; this.teslas = []; this.zapNow = []; this.zapCells = []; this.conds = []; this.boostOf = {}; this.pieces = []; this.cannons = []; this.holes = []; this.dashes = []; this.bodies = []; this.bodyOf = {}; this.heavies = []; this.fans = []; this.fanNow = []; this.portals = []; this.portalOf = {}; this.portalPair = null; this.portalLast = null; this.portalNext = 0; this.seed = 1; }
 
   Sim.prototype.setup = function (pieces, plist) {
     var layout = buildLayout(pieces);
-    this.layout = layout;
+    this.layout = layout; this.pieces = pieces; this.boostOf = {};
     this.t = 0; this.events = []; this.arrows = []; this.finishCount = 0;
     var solids = [], dyn = [], spikes = [], saws = [], rails = [], turrets = [], pads = [], zones = [], ladders = [];
-    var crumbles = [], crumbleOf = {}, flames = [], cannons = [], holes = [], dashes = [], bodies = [], bodyOf = {}, heavies = [], fans = [], portals = [], portalOf = {};
+    var crumbles = [], crumbleOf = {}, flames = [], teslas = [], conds = [], cannons = [], holes = [], dashes = [], bodies = [], bodyOf = {}, heavies = [], fans = [], portals = [], portalOf = {};
 
     solids.push({ kind: 'solid', x: -TILE * 2, y: -TILE * 40, w: TILE * 2, h: H + TILE * 80 });   // left wall
     solids.push({ kind: 'solid', x: W, y: -TILE * 40, w: TILE * 2, h: H + TILE * 80 });           // right wall
@@ -606,10 +621,23 @@
       var d = dims(def, pc.r), g = layout.groupOf[pc.id], moving = !g.isStatic;
       var x = pc.gx * TILE, y = pc.gy * TILE, w = d.w * TILE, h = d.h * TILE, rect = { x: x, y: y, w: w, h: h };
       function body(kind, rc, extra) {
-        var b = { kind: kind, x: rc.x, y: rc.y, w: rc.w, h: rc.h, owner: pc.owner, g: g, oneway: kind === 'oneway' };
+        var b = { kind: kind, x: rc.x, y: rc.y, w: rc.w, h: rc.h, owner: pc.owner, g: g, oneway: kind === 'oneway', pid: pc.id };
         if (extra) for (var k in extra) b[k] = extra[k];
         if (moving) dyn.push(b); else solids.push(b);
         return b;
+      }
+      if (def.metal) {                                                  // metal conducts: remember its cells (an anvil is tracked through its body)
+        var parts = [];                                                   // [group, rest cells]: a wheel is four plates, each its own group
+        if (def.kind === 'orbit') { var oc = orbitCells(pc), pg = layout.plateGroups[pc.id] || []; for (var ok = 0; ok < 4; ok++) parts.push([pg[ok] || g, oc.filter(function (q) { return q.k === ok; }).map(function (q) { return q.c; })]); }
+        else parts.push([g, def.kind === 'rocket' ? [rocketCells(pc).rear] : def.kind === 'anvil' ? [] : restCells(pc)]);
+        parts.forEach(function (pt) {
+          var cOn = [], cIns = [];
+          pt[1].forEach(function (cl) {                                   // a slime or ice coat on a cell insulates it: bolts stop there and it carries nothing
+            var ctr = [cl[0] * TILE + TILE / 2, cl[1] * TILE + TILE / 2], ck = cellKey(cl[0], cl[1]);
+            (layout.lvl.slime[ck] || layout.lvl.ice[ck] ? cIns : cOn).push(ctr);
+          });
+          conds.push({ pid: pc.id, g: pt[0], owner: pc.owner, cells: cOn, insCells: cIns, isBody: def.kind === 'anvil', motor: !!MOTORS[def.kind], w: [], wi: [], en: false, src: null, hot: 0 });
+        });
       }
       switch (def.kind) {
         case 'solid': case 'ice': case 'oneway':
@@ -632,13 +660,13 @@
         case 'saw': saws.push({ x: x + w / 2, y: y + h / 2, r: 26, owner: pc.owner, g: g }); break;
         case 'sawblock':
           body('solid', rect);
-          saws.push({ x: x + w / 2, y: y + h / 2, r: SAWBLOCK_SAW_R, owner: pc.owner, g: g,
+          saws.push({ pid: pc.id, tAdd: 0, x: x + w / 2, y: y + h / 2, r: SAWBLOCK_SAW_R, owner: pc.owner, g: g,
             orb: { R: SAWBLOCK_R, T: per(pc, SAWBLOCK_T), p0: (pc.r % 2 ? 1 : -1) * Math.PI / 2, dir: pc.r >= 2 ? -1 : 1 } });
           break;
         case 'railsaw': rails.push({ pc: pc, owner: pc.owner, g: g }); break;
         case 'turret':
           body('solid', rect);
-          turrets.push({ x: x + TILE / 2, y: y + TILE / 2, dir: pc.r, cd: 1.3 + ((pc.id || 0) % 5) * 0.35, per: per(pc, 2.16), owner: pc.owner, g: g });
+          turrets.push({ pid: pc.id, x: x + TILE / 2, y: y + TILE / 2, dir: pc.r, cd: 1.3 + ((pc.id || 0) % 5) * 0.35, per: per(pc, 2.16), owner: pc.owner, g: g });
           break;
         case 'bounce': pads.push({ x: x, y: y, w: w, h: h, dir: pc.r, g: g }); break;
         case 'pendulum': body('solid', pendulumBob(pc)); break;      // the rod has no hitbox
@@ -658,9 +686,13 @@
           var cb = body('solid', rect, { crumble: true, st: 0, tm: 0, off: false, pid: pc.id });
           crumbles.push(cb); crumbleOf[pc.id] = cb;
           break;
+        case 'tesla':
+          var tz = body('solid', rect);
+          teslas.push({ body: tz, x: x + TILE / 2, y: y + TILE / 2, dir: pc.r, stagger: ((pc.id || 0) * 0.61) % ZAP_OFF, owner: pc.owner, g: g, pid: pc.id });
+          break;
         case 'flame':
           var nz = body('solid', rect);
-          flames.push({ body: nz, x: x + TILE / 2, y: y + TILE / 2, dir: pc.r, stagger: ((pc.id || 0) * 0.53) % FLAME_OFF, owner: pc.owner, g: g, pid: pc.id });
+          flames.push({ tAdd: 0, body: nz, x: x + TILE / 2, y: y + TILE / 2, dir: pc.r, stagger: ((pc.id || 0) * 0.53) % FLAME_OFF, owner: pc.owner, g: g, pid: pc.id });
           break;
         case 'cannon': cannons.push({ x: x + w / 2, y: y + h / 2, dir: pc.r, cd: 0, hold: 0, held: null, owner: pc.owner, g: g, pid: pc.id }); break;
         case 'dash': dashes.push({ x: x, y: y, w: w, h: h, dir: pc.r, g: g }); break;
@@ -675,7 +707,10 @@
           break;
         case 'blackhole': holes.push({ x: x + w / 2, y: y + h / 2, owner: pc.owner, g: g }); break;
         case 'goo':                                                         // no hitbox: a zone you sink through (it still glues, see buildLayout)
-          zones.push({ x: x, y: y, w: w, h: h, g: g, owner: pc.owner, coat: 'goo', frozen: false, pid: pc.id });
+          layout.gooInfo[pc.id].forEach(function (gc) {                  // frozen cells turn into hard ice; the rest is goo (extra slime on a cell makes it super goo)
+            if (gc.frozen) body('solid', { x: gc.c * TILE, y: gc.r * TILE, w: TILE, h: TILE });
+            else zones.push({ x: gc.c * TILE, y: gc.r * TILE, w: TILE, h: TILE, g: g, owner: pc.owner, coat: 'goo', frozen: false, lvl: gc.lvl, pid: pc.id });
+          });
           break;
         case 'rocket':
           var rc2 = rocketCells(pc), rear = { x: rc2.rear[0] * TILE, y: rc2.rear[1] * TILE, w: TILE, h: TILE };
@@ -698,16 +733,19 @@
 
     layout.coats.forEach(function (sl) {
       sl.cells.forEach(function (cl) {
-        if (sl.coat === 'spike') {                           // a spike coat is just a thin layer of spikes around its host cell
+        if (sl.coat === 'spike') {
+          conds.push({ pid: sl.pc.id, g: sl.g, owner: sl.pc.owner, cells: [[cl[0] * TILE + TILE / 2, cl[1] * TILE + TILE / 2]], insCells: [], isBody: false, motor: false, w: [], wi: [], en: false, src: null, hot: 0 });   // spikes are metal too                           // a spike coat is just a thin layer of spikes around its host cell
           spikes.push({ x: cl[0] * TILE - SPIKE_PAD, y: cl[1] * TILE - SPIKE_PAD, w: TILE + 2 * SPIKE_PAD, h: TILE + 2 * SPIKE_PAD, owner: sl.pc.owner, g: sl.g });
         } else {
-          zones.push({ x: cl[0] * TILE - SLIME_PAD, y: cl[1] * TILE - SLIME_PAD, w: TILE + 2 * SLIME_PAD, h: TILE + 2 * SLIME_PAD, g: sl.g, owner: sl.pc.owner, coat: sl.coat, frozen: !!sl.frozen[cellKey(cl[0], cl[1])] });
+          var zk = cellKey(cl[0], cl[1]);
+          if (sl.coat === 'slime' && layout.gooCellSet[zk]) return;      // slime on a slime block is part of the block (super goo), not a second sticky layer
+          zones.push({ lvl: layout.lvl[sl.coat][zk], x: cl[0] * TILE - SLIME_PAD, y: cl[1] * TILE - SLIME_PAD, w: TILE + 2 * SLIME_PAD, h: TILE + 2 * SLIME_PAD, g: sl.g, owner: sl.pc.owner, coat: sl.coat, frozen: !!sl.frozen[cellKey(cl[0], cl[1])] });
         }
       });
     });
 
     this.solids = solids; this.all = solids; this.dyn = dyn; this.spikes = spikes; this.saws = saws;
-    this.crumbles = crumbles; this.crumbleOf = crumbleOf; this.flames = flames; this.flameNow = []; this.cannons = cannons; this.holes = holes; this.dashes = dashes;
+    this.crumbles = crumbles; this.crumbleOf = crumbleOf; this.flames = flames; this.flameNow = []; this.teslas = teslas; this.conds = conds; this.zapNow = []; this.zapCells = []; this.cannons = cannons; this.holes = holes; this.dashes = dashes;
     this.bodies = bodies; this.bodyOf = bodyOf; this.heavies = heavies;
     this.fans = fans; this.fanNow = []; this.portals = portals; this.portalOf = portalOf; this.portalPair = null; this.portalLast = null; this.portalNext = 0;
     this.seed = (pieces.reduce(function (a, q) { return a * 31 + (q.id || 0) * 7 + q.gx * 3 + q.gy; }, 17) >>> 0) || 1;      // portal pairs are random, but the same pieces give the same sequence (so tests repeat)
@@ -790,6 +828,8 @@
     for (i = 0; i < this.railNow.length; i++) { var rs = this.railNow[i]; if (circleHit(rs.cx, rs.cy, rs.r, rc)) return this._explode(b); }
     for (i = 0; i < this.spikes.length; i++) if (obbMtv(this.spikes[i].o, rc)) return this._explode(b);
     for (i = 0; i < this.flameNow.length; i++) { var fn = this.flameNow[i]; if (fn.on && obbMtv(fn.o, rc)) return this._explode(b); }
+    for (i = 0; i < this.zapNow.length; i++) if (this.zapNow[i].on && obbMtv(this.zapNow[i].o, rc)) return this._explode(b);
+    for (i = 0; i < this.zapCells.length; i++) if (this.zapCells[i].pid !== b.pid && obbMtv(this.zapCells[i].o, rc)) return this._explode(b);
     for (i = 0; i < this.bodies.length; i++) { var an = this.bodies[i]; if (an !== b && an.alive && an.type === 'anvil' && Math.hypot(an.vx, an.vy) >= ANVIL_KILL && overlap(rc, an)) return this._explode(b); }
     for (i = 0; i < this.holes.length; i++) if (Math.hypot(this.holes[i].cx - (b.x + b.w / 2), this.holes[i].cy - (b.y + b.h / 2)) < HOLE_KILL) { b.alive = false; this.bev('swallowed', b); return; }
     if (b.x < -120 || b.x > W + 120 || b.y < -140 || b.y > H + 120) b.alive = false;
@@ -821,10 +861,10 @@
       b.x += nw.x - cx0; b.y += nw.y - cy0; this._pushStatic(b);
     }
 
-    var stuck = false, stuckG = null, iceZ = false, inGoo = false;      // slime holds it where it hits (not its own slime, not frozen slime); ice makes it slide; goo lets it sink
+    var stuck = false, stuckG = null, iceZ = false, inGoo = false, sup = false;      // slime holds it where it hits (not its own slime, not frozen slime); ice makes it slide; goo lets it sink
     for (i = 0; i < this.zones.length; i++) {
       var z = this.zones[i];
-      if (z.coat === 'goo') { if (z.g !== b.g && inObb(z.o, b.x + b.w / 2, b.y + b.h * 0.6)) { inGoo = true; stuckG = z.g; } continue; }
+      if (z.coat === 'goo') { if (z.g !== b.g && inObb(z.o, b.x + b.w / 2, b.y + b.h * 0.6)) { inGoo = true; stuckG = z.g; if (z.lvl >= 2) sup = true; } continue; }
       if (z.coat === 'ice' || z.frozen) { m = obbMtv(z.o, b); if (m && m.ny < -0.5) iceZ = true; continue; }
       if (z.g === b.g) continue;
       if (obbMtv(z.o, b)) { stuck = true; stuckG = z.g; }
@@ -832,7 +872,7 @@
     b.stuck = stuck;
 
     var gobj = b.onGround ? b.groundObj : null;
-    if (gobj && gobj.kind === 'conveyor') this._mx(b, gobj.dir * CONV * dt * (gobj.o ? gobj.o.c : 1), all);
+    if (gobj && gobj.kind === 'conveyor') this._mx(b, gobj.dir * CONV * dt * (gobj.o ? gobj.o.c : 1) * (this.boostOf[gobj.pid] || 1), all);
     var ice = !!(gobj && gobj.kind === 'ice') || (iceZ && b.onGround);
     if (stuck) { b.vx = 0; b.vy = 0; }
     else {
@@ -845,7 +885,7 @@
       if (hd < HOLE_KILL) { b.alive = false; this.bev('swallowed', b); return; }
       if (hd < HOLE_R) { var pf = HOLE_PULL * (1 - hd / HOLE_R) * dt; pdx += hx / hd * pf; pdy += hy / hd * pf; }
     }
-    if (inGoo) { b.vy = Math.min(b.vy, GOO_SINK * 1.3); b.vx *= Math.max(0, 1 - 6 * dt); b.onGround = false; if (stuckG && !stuckG.isStatic) b.carrier = stuckG; }
+    if (inGoo) { b.vy = Math.min(b.vy, GOO_SINK * 1.3 * (sup ? 0.5 : 1)); b.vx *= Math.max(0, 1 - 6 * dt); b.onGround = false; if (stuckG && !stuckG.isStatic) b.carrier = stuckG; }
     this._wind(b, dt, K.windK || 1);
     var sv = Math.hypot(b.vx, b.vy), pvy = b.vy;
     b.onGround = false; b.groundObj = null; b.carrier = null;
@@ -936,7 +976,7 @@
     }
     upd(this.portals); upd(this.dyn); upd(this.spikes); upd(this.zones); upd(this.pads); upd(this.dashes); upd(this.ladders);
     for (i = 0; i < this.saws.length; i++) { var s = this.saws[i], lx = s.x, ly = s.y;
-      if (s.orb) { var ph = s.orb.p0 + s.orb.dir * 2 * Math.PI * t / s.orb.T; lx += s.orb.R * Math.cos(ph); ly += s.orb.R * Math.sin(ph); }
+      if (s.orb) { var ph = s.orb.p0 + s.orb.dir * 2 * Math.PI * (t + (s.tAdd || 0)) / s.orb.T; lx += s.orb.R * Math.cos(ph); ly += s.orb.R * Math.sin(ph); }
       var q = applyPose(s.g.pose, lx, ly); s.cx = q.x; s.cy = q.y; }
     for (i = 0; i < this.turrets.length; i++) {
       var tu = this.turrets[i], q2 = applyPose(tu.g.pose, tu.x, tu.y);
@@ -986,7 +1026,7 @@
     // turrets fire along their CURRENT angle, so one glued to a spinner sweeps every direction
     for (i = 0; i < this.turrets.length; i++) {
       var tu = this.turrets[i];
-      tu.cd -= dt;
+      tu.cd -= dt * (this.boostOf[tu.pid] || 1);
       if (tu.cd <= 0) {
         tu.cd = tu.per;
         var ang = (tu.dir * 90 - 90) * Math.PI / 180 + tu.th, dx = Math.cos(ang), dy = Math.sin(ang), sp = 380;
@@ -1044,7 +1084,7 @@
 
     var t = this.t, now = [];
     for (i = 0; i < this.flames.length; i++) {
-      var f = this.flames[i], tt = (t + f.stagger) % FLAME_CYCLE;
+      var f = this.flames[i], tt = (t + f.tAdd + f.stagger) % FLAME_CYCLE;
       var on = tt >= FLAME_OFF + FLAME_WARN, warn = tt >= FLAME_OFF && !on;
       var ang = (f.dir * 90 - 90) * Math.PI / 180 + f.th, dx = Math.cos(ang), dy = Math.sin(ang);
       var len = FLAME_LEN;
@@ -1059,7 +1099,67 @@
       now.push(st);
     }
     this.flameNow = now;
+    this._electric();
     this._fans();
+  };
+  // tesla coils: a bolt (stopped by the first solid, like a flame). If it reaches metal, that metal is electric, and so is any metal touching it.
+  Sim.prototype._electric = function () {
+    var t = this.t, i, j, k, b, c, conds = this.conds, now = [], hits = [];
+    for (i = 0; i < conds.length; i++) {
+      c = conds[i]; c.w = []; c.wi = []; c.en = false; c.src = null;
+      if (c.isBody) { var bd = this.bodyOf[c.pid]; if (bd && bd.alive) c.w.push({ cx: bd.x + bd.w / 2, cy: bd.y + bd.h / 2, hw: 16, hh: 16, c: 1, s: 0 }); continue; }
+      var th = c.g.pose ? c.g.pose.th : 0, cs = Math.cos(th), sn = Math.sin(th);
+      for (j = 0; j < c.cells.length; j++) { var q = applyPose(c.g.pose, c.cells[j][0], c.cells[j][1]); c.w.push({ cx: q.x, cy: q.y, hw: 17, hh: 17, c: cs, s: sn }); }
+      for (j = 0; j < c.insCells.length; j++) { var qi = applyPose(c.g.pose, c.insCells[j][0], c.insCells[j][1]); c.wi.push({ cx: qi.x, cy: qi.y, hw: 17, hh: 17, c: cs, s: sn }); }
+    }
+    for (i = 0; i < this.teslas.length; i++) {
+      var f = this.teslas[i], q5 = applyPose(f.g.pose, f.x, f.y), th5 = f.g.pose ? f.g.pose.th : 0;
+      var tt = (t + f.stagger) % ZAP_CYCLE, on = tt >= ZAP_OFF + ZAP_WARN, warn = tt >= ZAP_OFF && !on;
+      var ang = (f.dir * 90 - 90) * Math.PI / 180 + th5, dx = Math.cos(ang), dy = Math.sin(ang), len = ZAP_LEN, hitC = null;
+      if (on || warn) {
+        for (var d = TILE / 2; d <= TILE / 2 + ZAP_LEN && !hitC; d += 4) {
+          var qx = q5.x + dx * d, qy = q5.y + dy * d, hit = false, probe = { x: qx - 2, y: qy - 2, w: 4, h: 4 };
+          for (j = 0; j < conds.length && !hitC; j++) for (k = 0; k < conds[j].w.length; k++) if (inObb(conds[j].w[k], qx, qy)) { hitC = conds[j]; break; }
+          if (hitC) { len = d - TILE / 2 + 4; break; }
+          for (j = 0; j < conds.length && !hit; j++) for (k = 0; k < conds[j].wi.length; k++) if (inObb(conds[j].wi[k], qx, qy)) { hit = true; break; }     // insulated: the bolt just stops
+          for (k = 0; k < this.solids.length && !hit; k++) { b = this.solids[k]; if (b !== f.body && !b.oneway && !b.off && overlap(probe, b)) hit = true; }
+          for (k = 0; k < this.dyn.length && !hit; k++) { b = this.dyn[k]; if (b !== f.body && !b.oneway && !b.off && obbMtv(b.o, probe)) hit = true; }
+          if (hit) { len = d - TILE / 2; break; }
+        }
+      }
+      var st = { x: q5.x, y: q5.y, ang: ang, len: len, on: on, warn: warn, owner: f.owner, pid: f.pid, hitC: !!hitC };
+      st.o = { cx: q5.x + dx * (TILE / 2 + len / 2), cy: q5.y + dy * (TILE / 2 + len / 2), hw: len / 2, hh: 9, c: dx, s: dy };
+      now.push(st);
+      if (on && hitC) { hitC.en = true; hitC.src = f.owner; hits.push(hitC); }
+    }
+    this.zapNow = now;
+    var queue = [], out = [];                                           // spread: a piece conducts as one unit, metal conducts to metal it touches, and an open portal passes it to its other end
+    function mark(o2, src) { if (o2.en) return; o2.en = true; o2.src = src; queue.push(o2); }
+    var pp = this.portalPair, pA = pp ? this.portals[pp[0]] : null, pB = pp ? this.portals[pp[1]] : null;
+    hits.forEach(function (h) { var sr = h.src; h.en = false; mark(h, sr); });
+    while (queue.length) {
+      var cu = queue.pop();
+      for (j = 0; j < conds.length; j++) {
+        var ot = conds[j]; if (ot.en) continue;
+        var touch = ot.pid === cu.pid || (pA && ((cu.pid === pA.pid && ot.pid === pB.pid) || (cu.pid === pB.pid && ot.pid === pA.pid)));
+        for (k = 0; k < cu.w.length && !touch; k++) for (var m2 = 0; m2 < ot.w.length; m2++) {
+          var ax = Math.abs(cu.w[k].cx - ot.w[m2].cx), ay = Math.abs(cu.w[k].cy - ot.w[m2].cy);
+          if (ax < 35 && ay < 35 && Math.min(ax, ay) < 20) { touch = true; break; }
+        }
+        if (touch) mark(ot, cu.src);
+      }
+    }
+    for (i = 0; i < conds.length; i++) if (conds[i].en) for (j = 0; j < conds[i].w.length; j++) out.push({ o: conds[i].w[j], pid: conds[i].pid, owner: conds[i].src });
+    this.zapCells = out;
+    var dt = this.dtLast || 1 / 60, seenG = {};                          // overclock: energised machines run faster for a moment after the current stops
+    for (i = 0; i < conds.length; i++) {
+      c = conds[i]; c.hot = c.en ? OVER_HOT : Math.max(0, c.hot - dt);
+      var cur = this.boostOf[c.pid] || 1; cur += ((c.hot > 0 ? OVER_K : 1) - cur) * Math.min(1, dt * 6); if (cur < 1.001) cur = 1;
+      this.boostOf[c.pid] = cur;
+      if (c.motor && cur > 1 && !seenG[c.g.id]) { seenG[c.g.id] = 1; c.g.tAdd = (c.g.tAdd || 0) + dt * (cur - 1); }
+    }
+    for (i = 0; i < this.flames.length; i++) { var fq = this.flames[i]; fq.tAdd += dt * ((this.boostOf[fq.pid] || 1) - 1); }
+    for (i = 0; i < this.saws.length; i++) { var sw = this.saws[i]; if (sw.pid) sw.tAdd = (sw.tAdd || 0) + dt * ((this.boostOf[sw.pid] || 1) - 1); }
   };
   // fans: two 1-tile lanes of wind, each stopped by the first solid it meets (like flames), up to 3 tiles
   Sim.prototype._fans = function () {
@@ -1086,7 +1186,8 @@
       var l = this.fanNow[i];
       if (l.len < 4 || !obbMtv(l.o, e)) continue;
       var va = e.vx * l.dx + e.vy * l.dy;
-      if (va < FAN_VMAX * k) { var dv = Math.min(FAN_ACC * k * dt, FAN_VMAX * k - va); e.vx += l.dx * dv; e.vy += l.dy * dv; if (l.dy < -0.3) e.windUp = 0.1; }
+      var bk = this.boostOf[l.pid] || 1;
+      if (va < FAN_VMAX * k * bk) { var dv = Math.min(FAN_ACC * k * bk * dt, FAN_VMAX * k * bk - va); e.vx += l.dx * dv; e.vy += l.dy * dv; if (l.dy < -0.3) e.windUp = 0.1; }
     }
   };
   Sim.prototype.rand = function () {                                   // small seeded generator (mulberry32)
@@ -1349,22 +1450,22 @@
     if (p.wall && p.wallBody && p.wallBody.kin && p.wallBody.alive && ax === p.wall) { if (p.vy > 0) p.vy = 0; p.noGravT = Math.max(p.noGravT || 0, 0.03); }   // pressed against a rocket's flank you hang on and ride (jump to hop off)
 
     // slime contact
-    var stuck = false, floorStuck = false, stickN = null, stickG = null, iceZ = false, inGoo = false;
+    var stuck = false, floorStuck = false, stickN = null, stickG = null, iceZ = false, inGoo = false, sup = false, iceSup = false;
     for (i = 0; i < this.zones.length; i++) {
       var z = this.zones[i];
       if (z.coat === 'goo') {                                           // sinking in a slime block: slow, gloopy, weak hops, rides the block
-        if (inObb(z.o, p.x + p.w / 2, p.y + p.h * 0.6)) { inGoo = true; stuck = true; floorStuck = true; stickG = z.g; }
+        if (inObb(z.o, p.x + p.w / 2, p.y + p.h * 0.6)) { inGoo = true; stuck = true; floorStuck = true; stickG = z.g; if (z.lvl >= 2) sup = true; }
         continue;
       }
       if (z.coat === 'ice' || z.frozen) {                              // ice coat (or slime frozen by ice): slippery when you stand on it, never sticky
         m = obbMtv(z.o, p);
-        if (m && m.ny < -0.5) iceZ = true;
+        if (m && m.ny < -0.5) { iceZ = true; if (z.lvl >= 2) iceSup = true; }
         continue;
       }
       if (p.stickCd <= 0) {
         m = obbMtv(z.o, p);
         if (!m) continue;
-        stuck = true;
+        stuck = true; if (z.lvl >= 2) sup = true;
         if (m.ny < -0.5) { floorStuck = true; stickG = z.g; }
         else if (!floorStuck && !stickN) { stickN = { x: m.nx, y: m.ny }; stickG = z.g; }
       }
@@ -1399,8 +1500,8 @@
     if (inp.push && p.pushCd <= 0 && !climbing && !p.cannon && p.lockT <= 0.05) this._doPush(p);
 
     var gobj = p.onGround ? p.groundObj : null;
-    if (gobj && gobj.kind === 'conveyor') this._mx(p, gobj.dir * CONV * dt * (gobj.o ? gobj.o.c : 1), all);
-    else if (!p.onGround) { var ub = this._probeUp(p); if (ub) this._mx(p, -ub.dir * CONV * dt * (ub.o ? ub.o.c : 1), all); }   // the underside of a belt runs the other way
+    if (gobj && gobj.kind === 'conveyor') this._mx(p, gobj.dir * CONV * dt * (gobj.o ? gobj.o.c : 1) * (this.boostOf[gobj.pid] || 1), all);
+    else if (!p.onGround) { var ub = this._probeUp(p); if (ub) this._mx(p, -ub.dir * CONV * dt * (ub.o ? ub.o.c : 1) * (this.boostOf[ub.pid] || 1), all); }   // the underside of a belt runs the other way
     var ice = !!(gobj && gobj.kind === 'ice') || (iceZ && p.onGround);
 
     if (p.onGround) p.coyote = 0.1; else p.coyote = Math.max(0, p.coyote - dt);
@@ -1408,21 +1509,21 @@
     if (p.wall !== 0 && !p.onGround) { p.wallT = 0.1; p.wallDir = p.wall; } else p.wallT = Math.max(0, p.wallT - dt);
 
     if (p.lockT <= 0 && !climbing) {
-      if (stuck) p.vx = approach(p.vx, ax * RUN * SLIME_RUN, 5000 * dt);          // gloopy
+      if (stuck) p.vx = approach(p.vx, ax * RUN * SLIME_RUN * (sup ? SUP_RUN : 1), 5000 * dt);          // gloopy
       else if (ax !== 0) {
         var turning = p.vx * ax < -20, over = Math.abs(p.vx) > RUN && p.vx * ax > 0;     // dashes / cannon speed bleed off gently
-        var acc = p.onGround ? (ice ? (turning ? ICE_TURN : ICE_ACC) : (turning ? GROUND_TURN : GROUND_ACC))
+        var acc = p.onGround ? (ice ? (turning ? ICE_TURN * (iceSup ? SUPICE_TURN : 1) : ICE_ACC) : (turning ? GROUND_TURN : GROUND_ACC))
                              : (turning ? AIR_TURN : AIR_ACC);
         p.vx = approach(p.vx, ax * RUN, (over ? (p.dashBleed > 0 ? DASH_BLEED : AIR_DRAG) : acc) * dt);
       }
-      else p.vx = approach(p.vx, 0, (p.onGround ? (ice ? ICE_DRAG : GROUND_DRAG) : (p.dashBleed > 0 && Math.abs(p.vx) > RUN ? DASH_BLEED : AIR_DRAG)) * dt);
+      else p.vx = approach(p.vx, 0, (p.onGround ? (ice ? ICE_DRAG * (iceSup ? SUPICE_DRAG : 1) : GROUND_DRAG) : (p.dashBleed > 0 && Math.abs(p.vx) > RUN ? DASH_BLEED : AIR_DRAG)) * dt);
     }
     if (ax !== 0) p.face = ax;
 
     var left = climbing;
     if (p.jumpBuf > 0) {
       if (p.onGround || p.coyote > 0) {
-        p.vy = -JUMP * (floorStuck ? SLIME_JUMP : 1); p.jumpBuf = 0; p.coyote = 0; p.jumping = true; left = true; p.cutV = -230;
+        p.vy = -JUMP * (floorStuck ? SLIME_JUMP * (sup ? SUP_JUMP : 1) : 1); p.jumpBuf = 0; p.coyote = 0; p.jumping = true; left = true; p.cutV = -230;
         if (stuck) p.stickCd = 0.18;
         this.ev('jump', p);
       } else if (p.clingT > 0 && p.clingN) {
@@ -1443,7 +1544,7 @@
     if (p.noGravT <= 0 && !climbing) p.vy = Math.min(MAXFALL, p.vy + (p.vy > 0 ? FALL_G : G) * dt);   // lighter on the way down: more time to react
     if (stickN && !left) {                                          // cling: no sliding, walk "into" the wall to climb
       var into = ax !== 0 && Math.abs(stickN.x) > 0.5 && ax * stickN.x < 0;
-      p.vy = into ? -CLIMB : 0; p.jumping = false;
+      p.vy = into ? -CLIMB * (sup ? SUP_RUN : 1) : 0; p.jumping = false;
     } else if (p.wall !== 0 && !p.onGround && p.vy > 0 && ax === p.wall) p.vy = Math.min(p.vy, 80);
 
     // the side of a standing conveyor drags you along its own direction (in the air, or on the ground when you lean into it)
@@ -1456,7 +1557,7 @@
       if (hd < HOLE_R && hd > 0.01) { var pf = HOLE_PULL * (1 - hd / HOLE_R) * dt; pdx += hx / hd * pf; pdy += hy / hd * pf; }
     }
 
-    if (inGoo) { if (p.vy > GOO_SINK) p.vy = GOO_SINK; }
+    if (inGoo) { var gs = GOO_SINK * (sup ? 0.5 : 1); if (p.vy > gs) p.vy = gs; }
     this._wind(p, dt, 1);
     p.onGround = false; p.groundObj = null; p.carrier = null;
     this._mx(p, p.vx * dt + pdx, all);
@@ -1518,6 +1619,8 @@
       var fn = this.flameNow[i];
       if (fn.on && obbMtv(fn.o, pr)) return this.kill(p, 'flame', fn.owner);
     }
+    for (i = 0; i < this.zapNow.length; i++) { var zn = this.zapNow[i]; if (zn.on && obbMtv(zn.o, pr)) return this.kill(p, 'zap', zn.owner); }
+    for (i = 0; i < this.zapCells.length; i++) if (obbMtv(this.zapCells[i].o, pr)) return this.kill(p, 'zap', this.zapCells[i].owner);
     var pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
     for (i = 0; i < this.holes.length; i++) {
       if (Math.hypot(this.holes[i].cx - pcx, this.holes[i].cy - pcy) < HOLE_KILL) return this.kill(p, 'blackhole', this.holes[i].owner);
@@ -1565,7 +1668,7 @@
 
   var API = {
     TILE: TILE, COLS: COLS, ROWS: ROWS, W: W, H: H, PW: PW, PH: PH, PIECES: PIECES, FINISH: FINISH,
-    FALL_G: FALL_G, ANVIL_KILL: ANVIL_KILL, ANVIL_SIZE: ANVIL_SIZE, frozenMapFor: frozenMapFor, GOO_SINK: GOO_SINK, ROCKET_R: ROCKET_R, ROCKET_DELAY: ROCKET_DELAY, ROCKET_V: ROCKET_V, rocketCells: rocketCells, FAN_LEN: FAN_LEN, FAN_VMAX: FAN_VMAX, PORTAL_T: PORTAL_T, cellKey: cellKey, MAXFALL: MAXFALL, G: G,
+    FALL_G: FALL_G, ANVIL_KILL: ANVIL_KILL, ANVIL_SIZE: ANVIL_SIZE, frozenMapFor: frozenMapFor, GOO_SINK: GOO_SINK, coatLvl: coatLvl, hostMap: hostMap, ROCKET_R: ROCKET_R, ROCKET_DELAY: ROCKET_DELAY, ROCKET_V: ROCKET_V, rocketCells: rocketCells, FAN_LEN: FAN_LEN, FAN_VMAX: FAN_VMAX, PORTAL_T: PORTAL_T, cellKey: cellKey, MAXFALL: MAXFALL, G: G,
     GROUND_ACC: GROUND_ACC, GROUND_TURN: GROUND_TURN, GROUND_DRAG: GROUND_DRAG, AIR_ACC: AIR_ACC, AIR_TURN: AIR_TURN, AIR_DRAG: AIR_DRAG,
     FIXED_SOLID: FIXED_SOLID, FIXED_RESERVED: FIXED_RESERVED, SLIME_PAD: SLIME_PAD,
     dims: dims, cycleRot: cycleRot, makeOcc: makeOcc, stamp: stamp, canPlace: canPlace, snap: snap,
@@ -1573,7 +1676,7 @@
     canPlaceSlime: canPlaceCoat, canPlaceCoat: canPlaceCoat, coatValidCells: coatValidCells, previewLinks: previewLinks, buildLayout: buildLayout,
     isCoat: isCoat, isBomb: isBomb, isMotorKind: isMotorKind, detonate: detonate,
     pendulumBob: pendulumBob, pendulumPivot: pendulumPivot, pistonGeom: pistonGeom, pistonOffset: pistonOffset,
-    orbitPlate: orbitPlate, orbitCentre: orbitCentre, PDIR: PDIR, HOLE_R: HOLE_R, FLAME_LEN: FLAME_LEN,
+    orbitPlate: orbitPlate, orbitCentre: orbitCentre, PDIR: PDIR, HOLE_R: HOLE_R, FLAME_LEN: FLAME_LEN, OVER_K: OVER_K, ZAP_CYCLE: ZAP_CYCLE, ZAP_OFF: ZAP_OFF, ZAP_WARN: ZAP_WARN, ZAP_LEN: ZAP_LEN,
     CRUMBLE_SHAKE: CRUMBLE_SHAKE, DASH_SPEED: DASH_SPEED, DASH_LOCK: DASH_LOCK, DASH_CD: DASH_CD, DASH_BLEED: DASH_BLEED, FLAME_CYCLE: FLAME_CYCLE, FLAME_OFF: FLAME_OFF, FLAME_WARN: FLAME_WARN,
     makePlayer: makePlayer, PUSH_V: PUSH_V, PUSH_CD: PUSH_CD, PUSH_REACH: PUSH_REACH, rotCell: rotCell, randomSlimeCell: randomSlimeCell, per: per, ORBIT_R: ORBIT_R, poseOf: poseOf, applyPose: applyPose, unapplyPose: unapplyPose, obbMtv: obbMtv,
     Sim: Sim, scoreRound: scoreRound, clamp: clamp

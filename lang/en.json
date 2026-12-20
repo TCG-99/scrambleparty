@@ -177,6 +177,8 @@
  "piece.rocket.tip": "A rocket on a scaffold. It lifts off after a moment and flies straight. Explodes when its tip hits something or a hazard hits it. You can ride it",
  "piece.slimeblock.name": "Slime Block",
  "piece.slimeblock.tip": "A 2x2 lump of slime you sink through. Gloopy to move in, and it glues whatever touches it",
+ "piece.tesla.name": "Tesla Coil",
+ "piece.tesla.tip": "Fires a bolt 4 tiles long. Metal it touches (saws, spikes, conveyors, anvils, fans...) turns electric too, and so does anything metal touching that",
  "piece.anvil.name": "Anvil",
  "piece.anvil.tip": "Drops when the round starts and crushes whoever is under it. Slime it to something and it hangs on",
  "piece.bomb1.name": "Small Bomb",

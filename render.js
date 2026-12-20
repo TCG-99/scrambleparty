@@ -282,6 +282,11 @@
       ctx.moveTo(kx + ax1 * tipD, ky + ay1 * tipD);
       ctx.lineTo(kx + ax1 * baseD - ay1 * 7, ky + ay1 * baseD + ax1 * 7); ctx.lineTo(kx + ax1 * baseD + ay1 * 7, ky + ay1 * baseD - ax1 * 7);
       ctx.closePath(); ctx.fill();
+    } else if (def.kind === 'tesla' && !o.sim && !o.noRing) {
+      var ta = (pc.r * 90 - 90) * Math.PI / 180;                                         // bolt range preview
+      ctx.strokeStyle = 'rgba(140,200,255,.55)'; ctx.setLineDash([3, 6]); ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(x + 16 + Math.cos(ta) * 16, y + 16 + Math.sin(ta) * 16);
+      ctx.lineTo(x + 16 + Math.cos(ta) * (16 + U.ZAP_LEN), y + 16 + Math.sin(ta) * (16 + U.ZAP_LEN)); ctx.stroke(); ctx.setLineDash([]);
     } else if (def.kind === 'flame' && !o.sim && !o.noRing) {
       var fa = (pc.r * 90 - 90) * Math.PI / 180;                                         // range preview while building
       ctx.strokeStyle = 'rgba(255,150,60,.5)'; ctx.setLineDash([4, 6]); ctx.lineWidth = 3;
@@ -442,8 +447,9 @@
           var ck = U.cellKey(cl[0], cl[1]), fz = !!(frz && frz[ck]) && def.coat === 'slime', set = own;
           if (lset && cst) set = lset[def.coat + (fz ? 'F' : '') + '|' + cst.g.id] || own;
           var nb = coatNb(set, cl[0], cl[1]);
-          if (def.coat === 'slime') slimeCell(ctx, cl[0], cl[1], t, o.ghost ? 0.9 : null, nb, fz);
-          else if (def.coat === 'ice') iceCell(ctx, cl[0], cl[1], o.ghost ? 0.9 : null, nb);
+          var clv = o.layout && o.layout.lvl && o.layout.lvl[def.coat] ? o.layout.lvl[def.coat][ck] : 1;
+          if (def.coat === 'slime') { slimeCell(ctx, cl[0], cl[1], t, o.ghost ? 0.9 : null, nb, fz); if (clv >= 2 && !fz) { slimeCell(ctx, cl[0], cl[1], t + 1.3, o.ghost ? 0.9 : null, nb, fz); ctx.fillStyle = 'rgba(8,70,20,.3)'; ctx.fillRect(cl[0] * TILE - 2, cl[1] * TILE - 2, TILE + 4, TILE + 4); } }
+          else if (def.coat === 'ice') { iceCell(ctx, cl[0], cl[1], o.ghost ? 0.9 : null, nb); if (clv >= 2) { ctx.fillStyle = 'rgba(60,140,255,.28)'; ctx.fillRect(cl[0] * TILE - 2, cl[1] * TILE - 2, TILE + 4, TILE + 4); ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(cl[0] * TILE + 6, cl[1] * TILE + 6); ctx.lineTo(cl[0] * TILE + 14, cl[1] * TILE + 3); ctx.moveTo(cl[0] * TILE + 20, cl[1] * TILE + 9); ctx.lineTo(cl[0] * TILE + 27, cl[1] * TILE + 6); ctx.stroke(); } }
           else spikeCoatCell(ctx, cl[0], cl[1], o.ghost ? 0.9 : null, nb);
         });
         break;
@@ -498,6 +504,17 @@
           ctx.moveTo(kx + 15, ky + 18); ctx.lineTo(kx + 26, ky + 14);
         }
         ctx.stroke();
+        break;
+      case 'tesla':                                                       // a coil on a base; the sphere on the muzzle side crackles
+        ctx.save(); ctx.translate(x + 16, y + 16); ctx.rotate(pc.r * Math.PI / 2);
+        ctx.fillStyle = '#39445e'; rr(ctx, -14, -4, 28, 18, 5); ctx.fill();
+        ctx.strokeStyle = '#8fa2cc'; ctx.lineWidth = 1.5; rr(ctx, -14, -4, 28, 18, 5); ctx.stroke();
+        ctx.fillStyle = '#c98b52'; ctx.fillRect(-6, -11, 12, 8);                                      // copper winding
+        ctx.strokeStyle = '#8a5a2c'; ctx.lineWidth = 1.5; ctx.beginPath(); for (i = 0; i < 3; i++) { ctx.moveTo(-6, -9.5 + i * 2.8); ctx.lineTo(6, -9.5 + i * 2.8); } ctx.stroke();
+        var tg = ctx.createRadialGradient(0, -16, 1, 0, -16, 8); tg.addColorStop(0, '#fff'); tg.addColorStop(0.5, '#8fd4ff'); tg.addColorStop(1, 'rgba(80,140,255,0)');
+        ctx.fillStyle = tg; ctx.beginPath(); ctx.arc(0, -16, 8 + Math.sin(t * 9) * 0.8, 0, 7); ctx.fill();
+        ctx.fillStyle = '#e9f6ff'; ctx.beginPath(); ctx.arc(0, -16, 3.2, 0, 7); ctx.fill();
+        ctx.restore();
         break;
       case 'flame':
         var fang = pc.r * Math.PI / 2;
@@ -591,25 +608,27 @@
         ctx.restore();
         dotX = x + 4; dotY = y + 4;
         break;
-      case 'goo':                                                         // 2x2 lump of slime: translucent, wobbling, bubbling and dripping
-        var gA = o.ghost ? 0.9 : 1, gw = Math.sin(t * 2.2) * 2;
-        ctx.save(); ctx.globalAlpha *= 0.82 * gA;
-        var ggr = ctx.createLinearGradient(0, y, 0, y + h); ggr.addColorStop(0, '#7cf05a'); ggr.addColorStop(1, '#2fa83a');
-        ctx.fillStyle = ggr; ctx.beginPath(); ctx.moveTo(x + 4, y + h - 4);
-        ctx.lineTo(x + 2, y + 10 + gw);
-        for (i = 0; i <= 8; i++) ctx.lineTo(x + 2 + (w - 4) * i / 8, y + 6 + Math.sin(t * 2.6 + i * 0.9) * 2.4 + (i % 2 ? 0 : 1.5));
-        ctx.lineTo(x + w - 2, y + 10 - gw); ctx.lineTo(x + w - 4, y + h - 4); ctx.closePath(); ctx.fill();
-        ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(20,90,30,.75)'; ctx.stroke();
-        ctx.restore();
-        ctx.save(); ctx.globalAlpha *= gA;
-        ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.ellipse(x + 18, y + 16, 9, 4, -0.3, 0, 7); ctx.fill();   // shine
-        for (i = 0; i < 5; i++) {                                         // bubbles rising through it
-          var bph = ((t * 0.35 + i * 0.21) % 1), bxx = x + 12 + (i * 13) % (w - 24), byy = y + h - 10 - bph * (h - 22), brr = 2.5 + (i % 3);
-          ctx.strokeStyle = 'rgba(230,255,225,.75)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(bxx, byy, brr, 0, 7); ctx.stroke();
-        }
-        ctx.fillStyle = '#4fd23f';                                        // drips from the underside
-        for (i = 0; i < 3; i++) { var dpx = x + 14 + i * 20, dpl = 4 + ((t * 1.2 + i * 0.7) % 1) * 9; ctx.beginPath(); ctx.moveTo(dpx - 3, y + h - 4); ctx.lineTo(dpx + 3, y + h - 4); ctx.lineTo(dpx, y + h - 4 + dpl); ctx.fill(); }
-        ctx.restore();
+      case 'goo':                                                         // a 2x2 lump drawn exactly like slime coat (cells melt into one blob)
+        var gInfo = o.layout && o.layout.gooInfo ? o.layout.gooInfo[pc.id] : null;
+        var gCells = gInfo || [{ c: pc.gx, r: pc.gy }, { c: pc.gx + 1, r: pc.gy }, { c: pc.gx, r: pc.gy + 1 }, { c: pc.gx + 1, r: pc.gy + 1 }];
+        var gSet = {};
+        gCells.forEach(function (gc) { if (!gc.frozen) gSet[U.cellKey(gc.c, gc.r)] = true; });
+        gCells.forEach(function (gc) {
+          if (gc.frozen) return;
+          var gnb = coatNb(gSet, gc.c, gc.r);
+          slimeCell(ctx, gc.c, gc.r, t, o.ghost ? 0.9 : null, gnb, false);
+          slimeCell(ctx, gc.c, gc.r, t + 1.7, o.ghost ? 0.9 : null, gnb, false);                 // two layers: a block of slime is deeper than a coat
+          if (gc.lvl >= 2) { ctx.fillStyle = 'rgba(8,70,20,.3)'; ctx.fillRect(gc.c * TILE - 2, gc.r * TILE - 2, TILE + 4, TILE + 4); }
+        });
+        if (gInfo) gInfo.forEach(function (gc) {
+          var cx0 = gc.c * TILE, cy0 = gc.r * TILE;
+          if (gc.frozen) {                                                // frozen goo: a glassy, hard block
+            ctx.fillStyle = 'rgba(170,230,255,.9)'; rr(ctx, cx0 + 1, cy0 + 1, TILE - 2, TILE - 2, 5); ctx.fill();
+            ctx.strokeStyle = 'rgba(70,140,190,.9)'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = 'rgba(70,220,90,.35)'; ctx.beginPath(); ctx.arc(cx0 + 11, cy0 + 20, 4, 0, 7); ctx.arc(cx0 + 22, cy0 + 12, 3, 0, 7); ctx.fill();   // frozen bubbles
+            ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx0 + 6, cy0 + 8); ctx.lineTo(cx0 + 14, cy0 + 5); ctx.stroke();
+          }
+        });
         break;
       case 'blackhole':
         var bx = x + w / 2, by = y + h / 2;
@@ -719,7 +738,8 @@
    * 5 base characters; with more players the next ones reuse them with a hue shift (pixel-recoloured once, then cached). */
   var BASES = ['beige', 'green', 'pink', 'purple', 'yellow'];
   var BASE_UI = ['#e2c3ab', '#5dd4aa', '#ff8aae', '#9b86ec', '#faba2d'];
-  var POSES = ['idle', 'front', 'walk_a', 'walk_b', 'jump', 'climb_a', 'climb_b', 'duck', 'hit'];
+  var POSES = ['idle', 'front', 'walk_a', 'walk_b', 'jump', 'climb_a', 'climb_b', 'duck', 'hit', 'shove'];
+  var CUSTOM_POSES = { shove: true };                    // project-made sprites (assets/characters-custom), not part of the Kenney pack
   var SPR = 0.42, SPR_FEET = 127, SPR_MID = 64;            // draw scale; where the feet / centre line sit inside the 128px art
   var skinImgs = {}, skinCache = {}, skinWaiters = [];
 
@@ -765,7 +785,7 @@
     var k = base + '_' + pose, im = skinImgs[k];
     if (!im) {
       im = skinImgs[k] = new Image(); im.onload = function () { var w = skinWaiters.slice(); skinWaiters = []; w.forEach(function (f) { f(); }); };
-      im.src = 'assets/characters/character_' + BASES[base] + '_' + pose + '.svg';
+      im.src = 'assets/' + (CUSTOM_POSES[pose] ? 'characters-custom' : 'characters') + '/character_' + BASES[base] + '_' + pose + '.svg';
     }
     return im.complete && im.naturalWidth ? im : null;
   }
@@ -781,6 +801,8 @@
     return (skinCache[key] = c);
   }
   function posePick(p, t) {
+    if (p.pushAnim > 0) return 'shove';                                                  // mid-shove
+    if (p.climbing) return (Math.abs(p.vy) > 20 && Math.floor(t * 6) % 2) ? 'climb_b' : 'climb_a';   // on a ladder: arms alternate while moving
     if (!p.onGround && (p.wall || p.clingN)) return (Math.floor(t * 5) % 2 && Math.abs(p.vy) > 20) ? 'climb_b' : 'climb_a';
     if (!p.onGround) return 'jump';
     if (Math.abs(p.vx) > 25) return Math.floor(t * (5 + Math.abs(p.vx) / 40)) % 2 ? 'walk_b' : 'walk_a';
@@ -903,6 +925,70 @@
   }
 
   // wind: faint streaks drifting along each lane, as far as it reaches
+  // lightning: a jagged polyline between two points (seeded by time so it flickers ~25 times a second)
+  function bolt(ctx, x0, y0, x1, y1, amp, seg, seed) {
+    var dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L, i;
+    ctx.beginPath(); ctx.moveTo(x0, y0);
+    for (i = 1; i < seg; i++) {
+      var u = i / seg, j = (Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453) % 1, off = (j - 0.5) * 2 * amp * (1 - Math.abs(u - 0.5) * 0.6);
+      ctx.lineTo(x0 + dx * u + nx * off, y0 + dy * u + ny * off);
+    }
+    ctx.lineTo(x1, y1); ctx.stroke();
+  }
+  function drawZaps(ctx, sim, t) {
+    var fl = Math.floor(t * 25), i, k;
+    (sim.zapNow || []).forEach(function (z) {
+      if (!z.on && !z.warn) return;
+      ctx.save(); ctx.translate(z.x, z.y); ctx.rotate(z.ang); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (z.warn) {                                                    // charging: little arcs hopping around the muzzle
+        ctx.strokeStyle = 'rgba(170,220,255,.85)'; ctx.lineWidth = 1.6;
+        for (i = 0; i < 3; i++) bolt(ctx, 14, 0, 14 + 10 + ((fl + i) % 3) * 6, ((fl * 7 + i * 5) % 11) - 5, 5, 4, fl + i * 3.1);
+      } else {
+        var len = z.len, x0 = 14;
+        ctx.shadowColor = '#7cc4ff'; ctx.shadowBlur = 16;
+        ctx.strokeStyle = 'rgba(90,160,255,.9)'; ctx.lineWidth = 7; bolt(ctx, x0, 0, 16 + len, 0, 6, Math.max(4, Math.round(len / 12)), fl);
+        ctx.shadowBlur = 0; ctx.strokeStyle = '#d8f0ff'; ctx.lineWidth = 3.2; bolt(ctx, x0, 0, 16 + len, 0, 6, Math.max(4, Math.round(len / 12)), fl);
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4; bolt(ctx, x0, 0, 16 + len, 0, 9, Math.max(4, Math.round(len / 10)), fl + 7.7);
+        if (z.hitC) { ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.arc(16 + len, 0, 6 + (fl % 3), 0, 7); ctx.fill(); }
+      }
+      ctx.restore();
+    });
+    if (!(sim.zapCells || []).length) return;
+    // electrified metal: glow and arcs are painted on a scratch layer, then cut to the silhouette of the pieces themselves, so they follow the shapes instead of showing a grid of cells
+    var cv = ctx.canvas, tr = ctx.getTransform(), E = scratch('E', cv), M = scratch('M', cv), pids = {}, cells = sim.zapCells;
+    cells.forEach(function (c) { pids[c.pid] = true; });
+    M.setTransform(1, 0, 0, 1, 0, 0); M.clearRect(0, 0, cv.width, cv.height); M.setTransform(tr);
+    (sim.pieces || []).forEach(function (pc) { if (pids[pc.id]) drawPiece(M, pc, sim.t, { layout: sim.layout, sim: sim, noDot: true, noRing: true, noSlime: true }); });
+    function pass(alpha, paint) {
+      E.setTransform(1, 0, 0, 1, 0, 0); E.globalCompositeOperation = 'source-over'; E.clearRect(0, 0, cv.width, cv.height); E.setTransform(tr);
+      paint(E);
+      E.setTransform(1, 0, 0, 1, 0, 0); E.globalCompositeOperation = 'destination-in'; E.drawImage(M.canvas, 0, 0); E.globalCompositeOperation = 'source-over';
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(E.canvas, 0, 0); ctx.restore();
+    }
+    pass(0.3, function (g) {                                             // soft glow: opaque squares (so overlaps don't stack), faded when composited
+      g.fillStyle = 'rgb(130,200,255)';
+      cells.forEach(function (c) { var o = c.o; g.save(); g.translate(o.cx, o.cy); g.rotate(Math.atan2(o.s, o.c)); g.fillRect(-17, -17, 34, 34); g.restore(); });
+    });
+    pass(1, function (g) {
+      g.lineCap = 'round'; g.shadowColor = '#7cc4ff'; g.shadowBlur = 8; g.strokeStyle = 'rgba(235,248,255,.95)'; g.lineWidth = 2;
+      cells.forEach(function (c) {
+        var o = c.o;
+        g.save(); g.translate(o.cx, o.cy); g.rotate(Math.atan2(o.s, o.c));
+        for (k = 0; k < 2; k++) {
+          var sd = fl + (o.cx * 0.37 + o.cy * 0.11) + k * 5.3;
+          bolt(g, -17, ((sd * 7) % 5 - 2) * 6, 17, ((sd * 11) % 5 - 2) * 6, 7, 5, sd);
+        }
+        g.restore();
+      });
+    });
+  }
+  var scratchCv = {};
+  function scratch(name, cv) {
+    var c = scratchCv[name];
+    if (!c) c = scratchCv[name] = document.createElement('canvas');
+    if (c.width !== cv.width || c.height !== cv.height) { c.width = cv.width; c.height = cv.height; }
+    return c.getContext('2d');
+  }
   function drawFans(ctx, sim, t) {
     (sim.fanNow || []).forEach(function (l, li) {
       if (l.len < 4) return;
@@ -936,6 +1022,6 @@
 
   window.UCH.R = {
     rr: rr, drawPiece: drawPiece, drawPieceFit: drawPieceFit, drawBase: drawBase, drawPlayer: drawPlayer, deviceIcon: deviceIcon, drawPencil: drawPencil, skinFor: skinFor, skinColor: skinColor, drawFace: drawFace, faceCanvas: faceCanvas, preloadSkins: preloadSkins,
-    drawArrow: drawArrow, pieceIcon: pieceIcon, drawLinks: drawLinks, linkBlob: linkBlob, drawFlames: drawFlames, drawFans: drawFans, drawGiveUp: drawGiveUp
+    drawArrow: drawArrow, pieceIcon: pieceIcon, drawLinks: drawLinks, linkBlob: linkBlob, drawFlames: drawFlames, drawZaps: drawZaps, drawFans: drawFans, drawGiveUp: drawGiveUp
   };
 })();
