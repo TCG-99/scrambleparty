@@ -29,6 +29,7 @@
   var GOO_SINK = 46, SUP_RUN = 0.55, SUP_JUMP = 0.7, SUPICE_TURN = 0.45, SUPICE_DRAG = 0.35;                                       // slime block: sink speed (px/s) and run speed factor
   var ANVIL_G = 2100, ANVIL_MAX = 900, ANVIL_KILL = 230, ANVIL_SIZE = 30, ANVIL_FRIC = 2600;   // anvil: heavy fall, kills above this speed
   var CRUMBLE_SHAKE = 0.55, CRUMBLE_GONE = 3.5;
+  var GEM_BONUS = 5;                                                                       // points per gem, paid only if the collector reaches the goal
   var OVER_K = 1.8, OVER_HOT = 1.0;                                                       // electrified machines run 1.8x for as long as the current flows + 1 s
   var ZAP_CYCLE = 3.7, ZAP_OFF = 1.6, ZAP_WARN = 0.7, ZAP_LEN = 4 * 32;                   // tesla coil: its own period (bolt on for 1.4 s)
   var FLAME_CYCLE = 3.0, FLAME_OFF = 1.3, FLAME_WARN = 0.5, FLAME_LEN = 3.5 * TILE;
@@ -94,6 +95,8 @@
     // ---- more hazards / helpers ----
     flame:     { name: 'Flame Jet', metal: true,        cat: 'hazard',   kind: 'flame',    w: 1, h: 1,
                  tip: 'Pulses fire, 3.5 tiles long' },
+    gem:       { name: 'Gem',              cat: 'helper',   kind: 'gem',      w: 1, h: 1, rots: [0],
+                 tip: 'Grab it and reach the goal for bonus points, whoever placed it. Die with it and it is gone for the round' },
     beachball: { name: 'Beach Ball',       cat: 'helper',   kind: 'beachball', w: 2, h: 2, rots: [0],
                  tip: 'A big bouncy ball to shove around. Anything sharp or burning pops it. Hit by it hard enough and you get knocked back' },
     tesla:     { name: 'Tesla Coil',       cat: 'hazard',   kind: 'tesla',    w: 1, h: 1,
@@ -601,14 +604,14 @@
   }
 
   /* ---------- simulation ---------- */
-  function Sim() { this.players = []; this.events = []; this.t = 0; this.arrows = []; this.finishCount = 0; this.solids = []; this.all = []; this.dyn = []; this.crumbles = []; this.crumbleOf = {}; this.flames = []; this.flameNow = []; this.teslas = []; this.zapNow = []; this.zapCells = []; this.conds = []; this.boostOf = {}; this.pieces = []; this.cannons = []; this.holes = []; this.dashes = []; this.bodies = []; this.bodyOf = {}; this.heavies = []; this.fans = []; this.fanNow = []; this.portals = []; this.portalOf = {}; this.portalPair = null; this.portalLast = null; this.portalNext = 0; this.seed = 1; }
+  function Sim() { this.players = []; this.events = []; this.t = 0; this.arrows = []; this.finishCount = 0; this.solids = []; this.all = []; this.dyn = []; this.crumbles = []; this.crumbleOf = {}; this.flames = []; this.flameNow = []; this.teslas = []; this.gems = []; this.zapNow = []; this.zapCells = []; this.conds = []; this.boostOf = {}; this.pieces = []; this.cannons = []; this.holes = []; this.dashes = []; this.bodies = []; this.bodyOf = {}; this.heavies = []; this.fans = []; this.fanNow = []; this.portals = []; this.portalOf = {}; this.portalPair = null; this.portalLast = null; this.portalNext = 0; this.seed = 1; }
 
   Sim.prototype.setup = function (pieces, plist) {
     var layout = buildLayout(pieces);
     this.layout = layout; this.pieces = pieces; this.boostOf = {};
     this.t = 0; this.events = []; this.arrows = []; this.finishCount = 0;
     var solids = [], dyn = [], spikes = [], saws = [], rails = [], turrets = [], pads = [], zones = [], ladders = [];
-    var crumbles = [], crumbleOf = {}, flames = [], teslas = [], conds = [], cannons = [], holes = [], dashes = [], bodies = [], bodyOf = {}, heavies = [], fans = [], portals = [], portalOf = {};
+    var crumbles = [], crumbleOf = {}, flames = [], teslas = [], conds = [], gems = [], cannons = [], holes = [], dashes = [], bodies = [], bodyOf = {}, heavies = [], fans = [], portals = [], portalOf = {};
 
     solids.push({ kind: 'solid', x: -TILE * 2, y: -TILE * 40, w: TILE * 2, h: H + TILE * 80 });   // left wall
     solids.push({ kind: 'solid', x: W, y: -TILE * 40, w: TILE * 2, h: H + TILE * 80 });           // right wall
@@ -707,6 +710,7 @@
             bodies.push(fb); bodyOf[pc.id] = fb;
           }
           break;
+        case 'gem': gems.push({ x: x + TILE / 2, y: y + TILE / 2, pid: pc.id, g: g, got: false }); break;
         case 'beachball':                                     // always a free body, centred in its 2x2 spot
           var bb = makeBody('beachball', pc, x + TILE / 2, y + TILE / 2); bb.g = g; bb.ang = 0;
           bodies.push(bb); bodyOf[pc.id] = bb;
@@ -751,7 +755,7 @@
     });
 
     this.solids = solids; this.all = solids; this.dyn = dyn; this.spikes = spikes; this.saws = saws;
-    this.crumbles = crumbles; this.crumbleOf = crumbleOf; this.flames = flames; this.flameNow = []; this.teslas = teslas; this.conds = conds; this.zapNow = []; this.zapCells = []; this.cannons = cannons; this.holes = holes; this.dashes = dashes;
+    this.crumbles = crumbles; this.crumbleOf = crumbleOf; this.flames = flames; this.flameNow = []; this.teslas = teslas; this.gems = gems; this.conds = conds; this.zapNow = []; this.zapCells = []; this.cannons = cannons; this.holes = holes; this.dashes = dashes;
     this.bodies = bodies; this.bodyOf = bodyOf; this.heavies = heavies;
     this.fans = fans; this.fanNow = []; this.portals = portals; this.portalOf = portalOf; this.portalPair = null; this.portalLast = null; this.portalNext = 0;
     this.seed = (pieces.reduce(function (a, q) { return a * 31 + (q.id || 0) * 7 + q.gx * 3 + q.gy; }, 17) >>> 0) || 1;      // portal pairs are random, but the same pieces give the same sequence (so tests repeat)
@@ -767,7 +771,7 @@
       id: id, x: (1.1 + (i % 6) * 0.7) * TILE, y: 19 * TILE - PH, w: PW, h: PH,
       vx: 0, vy: 0, onGround: true, groundObj: null, carrier: null, coyote: 0, jumpBuf: 0, prevJump: false, jumping: false,
       wall: 0, wallDir: 0, wallT: 0, lockT: 0, padCd: 0, stickCd: 0, clingN: null, clingT: 0, slimed: false,
-      alive: true, finished: false, finishOrder: 0, finishTime: 0, cause: null, face: 1, cannon: null, cannonCd: 0, noGravT: 0, dashCd: 0
+      alive: true, finished: false, finishOrder: 0, finishTime: 0, cause: null, face: 1, cannon: null, cannonCd: 0, noGravT: 0, dashCd: 0, gems: 0
     };
   }
   // the lobby is a sandbox: people come and go, and everyone respawns
@@ -1709,6 +1713,11 @@
         }
       }
     }
+    for (i = 0; i < this.gems.length; i++) {                                // gems: picked up by touch, gone for the round
+      var gm = this.gems[i]; if (gm.got) continue;
+      var gq = applyPose(gm.g.pose, gm.x, gm.y);
+      if (Math.hypot(gq.x - pcx, gq.y - pcy) < 22) { gm.got = true; p.gems++; this.ev('gem', p, { x: gq.x, y: gq.y, n: p.gems }); }
+    }
     if (overlap(p, FINISH)) {
       p.finished = true; p.finishOrder = ++this.finishCount; p.finishTime = this.t;
       this.ev('finish', p, { order: p.finishOrder });
@@ -1724,7 +1733,8 @@
   function scoreRound(players) {
     var n = players.length, res = {};
     var fin = players.filter(function (p) { return p.finished; }).sort(function (a, b) { return a.finishOrder - b.finishOrder; });
-    players.forEach(function (p) { res[p.id] = { finish: 0, speed: 0, solo: 0, trap: 0, total: 0, finished: p.finished }; });
+    // gems only count for whoever carries them to the goal
+    players.forEach(function (p) { res[p.id] = { finish: 0, speed: 0, solo: 0, trap: 0, gem: p.finished ? (p.gems || 0) * GEM_BONUS : 0, total: 0, finished: p.finished }; });
     // reaching the goal only pays when somebody actually died (fell, got hit, gave up or dropped out); a clean sweep scores nothing. One-player tests always score.
     var someoneDied = players.some(function (p) { return !p.alive && !p.finished; });
     var everyone = n > 1 && !someoneDied;
@@ -1736,12 +1746,12 @@
       var o = p.cause && p.cause.owner;
       if (!p.alive && o && o !== p.id && res[o]) res[o].trap += 2;
     });
-    Object.keys(res).forEach(function (k) { var r = res[k]; r.total = r.finish + r.speed + r.solo + r.trap; });
+    Object.keys(res).forEach(function (k) { var r = res[k]; r.total = r.finish + r.speed + r.solo + r.trap + r.gem; });
     return { res: res, everyone: everyone };
   }
 
   var API = {
-    TILE: TILE, COLS: COLS, ROWS: ROWS, W: W, H: H, PW: PW, PH: PH, PIECES: PIECES, FINISH: FINISH,
+    GEM_BONUS: GEM_BONUS, TILE: TILE, COLS: COLS, ROWS: ROWS, W: W, H: H, PW: PW, PH: PH, PIECES: PIECES, FINISH: FINISH,
     FALL_G: FALL_G, ANVIL_KILL: ANVIL_KILL, ANVIL_SIZE: ANVIL_SIZE, frozenMapFor: frozenMapFor, GOO_SINK: GOO_SINK, coatLvl: coatLvl, hostMap: hostMap, ROCKET_R: ROCKET_R, ROCKET_DELAY: ROCKET_DELAY, ROCKET_V: ROCKET_V, rocketCells: rocketCells, FAN_LEN: FAN_LEN, FAN_VMAX: FAN_VMAX, PORTAL_T: PORTAL_T, cellKey: cellKey, MAXFALL: MAXFALL, G: G,
     GROUND_ACC: GROUND_ACC, GROUND_TURN: GROUND_TURN, GROUND_DRAG: GROUND_DRAG, AIR_ACC: AIR_ACC, AIR_TURN: AIR_TURN, AIR_DRAG: AIR_DRAG,
     FIXED_SOLID: FIXED_SOLID, FIXED_RESERVED: FIXED_RESERVED, SLIME_PAD: SLIME_PAD,

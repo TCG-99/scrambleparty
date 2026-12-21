@@ -419,6 +419,8 @@
         burst(e.tx - e.dir * 10, e.ty, '#ffe08a', 12); var tp = byId[e.to]; if (tp) rumble(tp, 0.5, 0.3, 120);
       } else if (e.type === 'dash') {
         burst(e.x, e.y, '#7fe3ff', 10);
+      } else if (e.type === 'gem') {
+        burst(e.x, e.y, '#7ff0ff', 18); burst(e.x, e.y, '#b48cff', 8); rumble(p, 0.2, 0.5, 160); toast(T('toast.gem', { name: p.name }), p.color);
       } else if (e.type === 'finish') {
         burst(e.x, e.y, '#f2c94c', 30); send(p, { t: 'finished', order: e.order }); rumble(p, 0.3, 0.8, 300);
         toast(T('toast.goal', { name: p.name }), p.color);
@@ -947,6 +949,7 @@
       if (d.speed) parts.push(T('score.speed', { n: d.speed }));
       if (d.solo) parts.push(T('score.solo', { n: d.solo }));
       if (d.trap) parts.push(T('score.trap', { n: d.trap }));
+      if (d.gem) parts.push(T('score.gem', { n: d.gem }));
       var line = parts.length ? parts.join('   ') : T(d.finished ? 'score.finishedNoPts' : 'score.noPts');
       txt(line, 480, y + rh / 2 + 4, 15, d.total ? '#8ef0b8' : '#7b84a8', 'left');
       // progress bar

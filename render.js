@@ -608,6 +608,13 @@
         ctx.restore();
         dotX = x + 4; dotY = y + 4;
         break;
+      case 'gem':                                                         // a faceted diamond that bobs and glints; gone once somebody has it
+        var gmo = o.sim && o.sim.gems ? o.sim.gems.filter(function (q) { return q.pid === pc.id; })[0] : null;
+        if (gmo && gmo.got) break;
+        var gcx = x + 16, gcy = y + 16 + Math.sin(t * 3 + pc.id) * 2;
+        drawGem(ctx, gcx, gcy, 12, t);
+        dotX = x + 4; dotY = y + 4;
+        break;
       case 'beachball':                                                   // drawn where the sim has it (and spinning); in placement it sits in the middle of its 2x2
         var bbd = o.sim && o.sim.bodyOf ? o.sim.bodyOf[pc.id] : null;
         if (bbd && !bbd.alive) break;
@@ -868,11 +875,29 @@
     ctx.restore();
   }
 
+  // a cut diamond: crown (table + facets) over a pavilion, with a glint
+  function drawGem(ctx, cx, cy, r, t) {
+    var top = cy - r * 0.75, mid = cy - r * 0.2, bot = cy + r, w = r;
+    ctx.save(); ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(120,230,255,.9)'; ctx.shadowBlur = 8;
+    ctx.fillStyle = '#3ab8ff'; ctx.beginPath(); ctx.moveTo(cx - w, mid); ctx.lineTo(cx - w * 0.55, top); ctx.lineTo(cx + w * 0.55, top); ctx.lineTo(cx + w, mid); ctx.lineTo(cx, bot); ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#9af2ff'; ctx.beginPath(); ctx.moveTo(cx - w * 0.55, top); ctx.lineTo(cx + w * 0.55, top); ctx.lineTo(cx + w * 0.3, mid); ctx.lineTo(cx - w * 0.3, mid); ctx.closePath(); ctx.fill();   // table
+    ctx.fillStyle = '#6fd6ff'; ctx.beginPath(); ctx.moveTo(cx - w, mid); ctx.lineTo(cx - w * 0.55, top); ctx.lineTo(cx - w * 0.3, mid); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#b48cff'; ctx.beginPath(); ctx.moveTo(cx + w, mid); ctx.lineTo(cx + w * 0.55, top); ctx.lineTo(cx + w * 0.3, mid); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#2a8fe0'; ctx.beginPath(); ctx.moveTo(cx - w, mid); ctx.lineTo(cx, bot); ctx.lineTo(cx - w * 0.3, mid); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#7d5cd6'; ctx.beginPath(); ctx.moveTo(cx + w, mid); ctx.lineTo(cx, bot); ctx.lineTo(cx + w * 0.3, mid); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,40,90,.8)'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(cx - w, mid); ctx.lineTo(cx - w * 0.55, top); ctx.lineTo(cx + w * 0.55, top); ctx.lineTo(cx + w, mid); ctx.lineTo(cx, bot); ctx.closePath(); ctx.moveTo(cx - w, mid); ctx.lineTo(cx + w, mid); ctx.stroke();
+    var gl = (Math.sin(t * 4) + 1) / 2;                                                     // glint
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.35 + gl * 0.6) + ')'; ctx.beginPath(); ctx.moveTo(cx - w * 0.3, top + 1); ctx.lineTo(cx - w * 0.1, top + 1); ctx.lineTo(cx - w * 0.35, mid - 1); ctx.lineTo(cx - w * 0.5, mid - 1); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
   function drawPlayer(ctx, p, color, name, o) {
     o = o || {};
     ctx.save();
     if (o.alpha != null) ctx.globalAlpha = o.alpha;
     var x = p.x, y = p.y;
+    for (var gi = 0; gi < Math.min(p.gems || 0, 3); gi++) drawGem(ctx, x + p.w + 10 + gi * 2, y + 4 + gi * 9 + Math.sin(performance.now() / 300 + gi) * 1.5, 6, performance.now() / 1000 + gi);   // gems you are carrying
     if (!(o.skin && drawSprite(ctx, p, o.skin))) {      // fallback while the art loads (or if it is missing)
     ctx.fillStyle = color; rr(ctx, x, y, p.w, p.h, 6); ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = 2; ctx.stroke();
@@ -970,21 +995,29 @@
     });
     if (!(sim.zapCells || []).length) return;
     // electrified metal: glow and arcs are painted on a scratch layer, then cut to the silhouette of the pieces themselves, so they follow the shapes instead of showing a grid of cells
-    var cv = ctx.canvas, tr = ctx.getTransform(), E = scratch('E', cv), M = scratch('M', cv), pids = {}, cells = sim.zapCells;
+    var cv = ctx.canvas, tr = ctx.getTransform(), E = scratch('E', cv), M = scratch('M', cv), pids = {}, cells = sim.zapCells, n;
     cells.forEach(function (c) { pids[c.pid] = true; });
-    M.setTransform(1, 0, 0, 1, 0, 0); M.clearRect(0, 0, cv.width, cv.height); M.setTransform(tr);
+    // only the box around the electric cells is touched (clear / mask / composite), never the whole canvas
+    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    cells.forEach(function (c) { x0 = Math.min(x0, c.o.cx - 26); y0 = Math.min(y0, c.o.cy - 26); x1 = Math.max(x1, c.o.cx + 26); y1 = Math.max(y1, c.o.cy + 26); });
+    var px0 = Math.max(0, Math.floor(Math.min(tr.a * x0 + tr.e, tr.a * x1 + tr.e))), px1 = Math.min(cv.width, Math.ceil(Math.max(tr.a * x0 + tr.e, tr.a * x1 + tr.e)));
+    var py0 = Math.max(0, Math.floor(Math.min(tr.d * y0 + tr.f, tr.d * y1 + tr.f))), py1 = Math.min(cv.height, Math.ceil(Math.max(tr.d * y0 + tr.f, tr.d * y1 + tr.f)));
+    var rw = px1 - px0, rh = py1 - py0;
+    if (rw <= 0 || rh <= 0) return;
+    M.setTransform(1, 0, 0, 1, 0, 0); M.clearRect(px0, py0, rw, rh);
+    M.save(); M.setTransform(tr); M.beginPath(); M.rect(x0, y0, x1 - x0, y1 - y0); M.clip();
     (sim.pieces || []).forEach(function (pc) { if (pids[pc.id]) drawPiece(M, pc, sim.t, { layout: sim.layout, sim: sim, noDot: true, noRing: true, noSlime: true }); });
+    M.restore();
     function pass(alpha, paint) {
-      E.setTransform(1, 0, 0, 1, 0, 0); E.globalCompositeOperation = 'source-over'; E.clearRect(0, 0, cv.width, cv.height); E.setTransform(tr);
-      paint(E);
-      E.setTransform(1, 0, 0, 1, 0, 0); E.globalCompositeOperation = 'destination-in'; E.drawImage(M.canvas, 0, 0); E.globalCompositeOperation = 'source-over';
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(E.canvas, 0, 0); ctx.restore();
+      E.setTransform(1, 0, 0, 1, 0, 0); E.globalCompositeOperation = 'source-over'; E.clearRect(px0, py0, rw, rh);
+      E.save(); E.setTransform(tr); E.beginPath(); E.rect(x0, y0, x1 - x0, y1 - y0); E.clip(); paint(E); E.restore();
+      E.setTransform(1, 0, 0, 1, 0, 0); E.globalCompositeOperation = 'destination-in'; E.drawImage(M.canvas, px0, py0, rw, rh, px0, py0, rw, rh); E.globalCompositeOperation = 'source-over';
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(E.canvas, px0, py0, rw, rh, px0, py0, rw, rh); ctx.restore();
     }
-    pass(0.3, function (g) {                                             // soft glow: opaque squares (so overlaps don't stack), faded when composited
-      g.fillStyle = 'rgb(130,200,255)';
-      cells.forEach(function (c) { var o = c.o; g.save(); g.translate(o.cx, o.cy); g.rotate(Math.atan2(o.s, o.c)); g.fillRect(-17, -17, 34, 34); g.restore(); });
-    });
-    pass(1, function (g) {
+    pass(1, function (g) {                                               // one layer: a single union-path glow (no stacked alpha at cell borders) plus the arcs
+      g.fillStyle = 'rgba(130,200,255,.3)'; g.beginPath();
+      cells.forEach(function (c) { var o = c.o, cs = o.c, sn = o.s, ax = 17 * cs, ay = 17 * sn, bx = -17 * sn, by = 17 * cs; g.moveTo(o.cx - ax + bx, o.cy - ay + by); g.lineTo(o.cx + ax + bx, o.cy + ay + by); g.lineTo(o.cx + ax - bx, o.cy + ay - by); g.lineTo(o.cx - ax - bx, o.cy - ay - by); g.closePath(); });
+      g.fill('nonzero');
       g.lineCap = 'round'; g.shadowColor = '#7cc4ff'; g.shadowBlur = 8; g.strokeStyle = 'rgba(235,248,255,.95)'; g.lineWidth = 2;
       cells.forEach(function (c) {
         var o = c.o;
@@ -995,6 +1028,7 @@
         }
         g.restore();
       });
+      g.shadowBlur = 0;
     });
   }
   var scratchCv = {};
@@ -1037,6 +1071,6 @@
 
   window.UCH.R = {
     rr: rr, drawPiece: drawPiece, drawPieceFit: drawPieceFit, drawBase: drawBase, drawPlayer: drawPlayer, deviceIcon: deviceIcon, drawPencil: drawPencil, skinFor: skinFor, skinColor: skinColor, drawFace: drawFace, faceCanvas: faceCanvas, preloadSkins: preloadSkins,
-    drawArrow: drawArrow, pieceIcon: pieceIcon, drawLinks: drawLinks, linkBlob: linkBlob, drawFlames: drawFlames, drawZaps: drawZaps, drawFans: drawFans, drawGiveUp: drawGiveUp
+    drawArrow: drawArrow, pieceIcon: pieceIcon, drawLinks: drawLinks, linkBlob: linkBlob, drawFlames: drawFlames, drawGem: drawGem, drawZaps: drawZaps, drawFans: drawFans, drawGiveUp: drawGiveUp
   };
 })();

@@ -288,3 +288,12 @@ A 2x2 helper (the platform version of Ice). It has **no hitbox**: you walk into 
 
 ### Rocket exhaust (v1.0.26)
 A flying rocket now has a small exhaust hitbox behind it (22 x 12 px, narrower than the rocket itself, only while flying; nothing before launch). It counts as fire: it kills players (credited to the rocket's owner), pops a beach ball and sets off another rocket sitting right behind it. `ROCKET_EXH_L` / `ROCKET_EXH_W` in `sim.js`. Test: `tools/test-ball.js`.
+
+## Performance fix: electrified pieces (v1.0.27)
+Benchmarked (`tools/bench-sim.js` for the sim; a headless-Chrome frame timer for the renderer): the **sim was never the problem** (an electrified spinner costs about 4-40 microseconds per step). The cost was in the renderer's electric-effect masking, which cleared, masked and composited two full-size scratch canvases several times per frame. Measured in software-rendered Chrome, frames with an electrified spinner took up to ~83 ms (p95 ~41 ms) in `drawZaps`.
+Fix: every scratch operation is now limited to the bounding box of the electric cells (instead of the full canvas) and the glow and arcs share a single masked layer (the glow is one union path, so cells never stack alpha). Same look; electric frames now cost ~3 ms (max ~9 ms) in the same software-rendered test, and a 12-cell wheel scene ~4 ms on average.
+
+## Gem (v1.0.28)
+- **Gem** (helper, 1x1, no hitbox): touch it to pick it up. It is consumed for the round on pickup, whoever placed it. Reaching the goal with it pays **+5 points per gem** (`GEM_BONUS`, shown as "+N gems" on the score screen); if the carrier dies, that is it: no bonus, and nobody else can take it. It is a normal piece, so it can ride a mover or sit on any glued group.
+- Gems you carry are drawn as little diamonds beside you. Gem bonus is paid on top of the normal scoring, even in a round where nobody died (so a clean-sweep round can still score gem points).
+- Test: `tools/test-gem.js`.
