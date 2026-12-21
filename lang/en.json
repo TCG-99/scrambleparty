@@ -179,6 +179,8 @@
  "piece.slimeblock.tip": "A 2x2 lump of slime you sink through. Gloopy to move in, and it glues whatever touches it",
  "piece.tesla.name": "Tesla Coil",
  "piece.tesla.tip": "Fires a bolt 4 tiles long. Metal it touches (saws, spikes, conveyors, anvils, fans...) turns electric too, and so does anything metal touching that",
+ "piece.beachball.name": "Beach Ball",
+ "piece.beachball.tip": "A big bouncy ball to shove around. Anything sharp or burning pops it. Hit by it hard enough and you get knocked back",
  "piece.anvil.name": "Anvil",
  "piece.anvil.tip": "Drops when the round starts and crushes whoever is under it. Slime it to something and it hangs on",
  "piece.bomb1.name": "Small Bomb",

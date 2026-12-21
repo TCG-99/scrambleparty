@@ -275,3 +275,16 @@ A 2x2 helper (the platform version of Ice). It has **no hitbox**: you walk into 
 - **Portals** conduct. An electrified frame of an *active* portal electrifies the other end of the pair (an inactive/lone portal only conducts locally). Portals do not overclock.
 - The **ladder** is wood again and no longer conducts.
 - Tests: `tools/test-tesla.js` (wheel, flame, portal, ladder).
+
+## Beach ball (v1.0.24)
+- **Beach Ball** (helper, 2x2 spot, one 44 px ball): a loose body like the anvil, but light and bouncy (restitution 0.66, low friction, wind pushes it 2.4x). Not solid-metal: **rubber, so it doesn't conduct**.
+- **Pushing:** walk into it and it rolls away ahead of you (up to ~190 px/s). A shove (the Fall Guys push) punts it.
+- **Knock-back:** if it is travelling at you faster than 120 px/s and the closing speed beats 170 (300 if you are pushing into it), you are shoved back like a player shove and the ball loses most of its speed. Slow balls are harmless.
+- **Pops** (and a burst of colour) on spikes, saws, rail saws, flames, a fast anvil, a rocket blast and arrows (the arrow is stopped too).
+- **Soft:** `soft: true` in `BODY_KINDS`. A rocket's tip does not detonate on it; a rocket hitting it head-on pushes it along ahead of its nose (at rocket speed, the ball then flies free under gravity once the rocket is gone), a flank contact brushes it aside and a mere graze slips past. Slime-style softness: the same flag is the hook for future soft things.
+- Portals, conveyors, fans, ice, slime, black holes and cannons work on it like on any body.
+- Electric portals kill whoever walks through (confirmed).
+- Tests: `tools/test-ball.js`.
+
+### Rocket exhaust (v1.0.26)
+A flying rocket now has a small exhaust hitbox behind it (22 x 12 px, narrower than the rocket itself, only while flying; nothing before launch). It counts as fire: it kills players (credited to the rocket's owner), pops a beach ball and sets off another rocket sitting right behind it. `ROCKET_EXH_L` / `ROCKET_EXH_W` in `sim.js`. Test: `tools/test-ball.js`.

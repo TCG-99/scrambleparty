@@ -179,6 +179,8 @@
  "piece.slimeblock.tip": "Un bloque de slime de 2x2 en el que te hundes. Moverse es pesado y pega todo lo que toca",
  "piece.tesla.name": "Bobina Tesla",
  "piece.tesla.tip": "Dispara un rayo de 4 casillas. El metal que toca (sierras, pinchos, cintas, yunques...) se electrifica, y también todo el metal que lo toque",
+ "piece.beachball.name": "Pelota de playa",
+ "piece.beachball.tip": "Una pelota grande y saltarina para empujar. Todo lo afilado o ardiente la revienta. Si te golpea con fuerza, sales despedido",
  "piece.anvil.name": "Yunque",
  "piece.anvil.tip": "Cae al empezar la ronda y aplasta a quien esté debajo. Pégalo con slime a algo y se queda colgado",
  "piece.bomb1.name": "Bomba pequeña",

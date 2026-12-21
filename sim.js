@@ -94,6 +94,8 @@
     // ---- more hazards / helpers ----
     flame:     { name: 'Flame Jet', metal: true,        cat: 'hazard',   kind: 'flame',    w: 1, h: 1,
                  tip: 'Pulses fire, 3.5 tiles long' },
+    beachball: { name: 'Beach Ball',       cat: 'helper',   kind: 'beachball', w: 2, h: 2, rots: [0],
+                 tip: 'A big bouncy ball to shove around. Anything sharp or burning pops it. Hit by it hard enough and you get knocked back' },
     tesla:     { name: 'Tesla Coil',       cat: 'hazard',   kind: 'tesla',    w: 1, h: 1,
                  tip: 'Fires a bolt 4 tiles long. Metal it touches (saws, spikes, conveyors, anvils, fans...) turns electric too, and so does anything metal touching that' },
     blackhole: { name: 'Black Hole',       cat: 'hazard',   kind: 'blackhole', w: 2, h: 2, rots: [0],
@@ -705,6 +707,10 @@
             bodies.push(fb); bodyOf[pc.id] = fb;
           }
           break;
+        case 'beachball':                                     // always a free body, centred in its 2x2 spot
+          var bb = makeBody('beachball', pc, x + TILE / 2, y + TILE / 2); bb.g = g; bb.ang = 0;
+          bodies.push(bb); bodyOf[pc.id] = bb;
+          break;
         case 'blackhole': holes.push({ x: x + w / 2, y: y + h / 2, owner: pc.owner, g: g }); break;
         case 'goo':                                                         // no hitbox: a zone you sink through (it still glues, see buildLayout)
           layout.gooInfo[pc.id].forEach(function (gc) {                  // frozen cells turn into hard ice; the rest is goo (extra slime on a cell makes it super goo)
@@ -771,7 +777,8 @@
    * bounce pads, dash panels, cannons and black holes. They are not controlled, and they are solid for players.
    * Add a new kind by giving makeBody a size/mass entry and a case in the piece setup.
    */
-  var BODY_KINDS = { anvil: { size: ANVIL_SIZE, g: ANVIL_G, maxFall: ANVIL_MAX, killV: ANVIL_KILL, fric: ANVIL_FRIC, bounce: 0.0, windK: 0.5 } };
+  var BALL_SIZE = 44, BALL_PUSH_V = 190, BALL_KB = 170, BALL_KB_PUSHING = 300;                // beach ball: light, bouncy, soft (rubber)
+  var BODY_KINDS = { beachball: { size: BALL_SIZE, g: 760, maxFall: 420, killV: 1e9, fric: 28, bounce: 0.66, windK: 2.4, soft: true }, anvil: { size: ANVIL_SIZE, g: ANVIL_G, maxFall: ANVIL_MAX, killV: ANVIL_KILL, fric: ANVIL_FRIC, bounce: 0.0, windK: 0.5 } };
   function makeBody(kind, pc, x, y) {
     var k = BODY_KINDS[kind], off = (TILE - k.size) / 2;
     return { isBody: true, type: kind, id: 'b' + pc.id, pid: pc.id, owner: pc.owner, alive: true, x: x + off, y: y + off, w: k.size, h: k.size, vx: 0, vy: 0,
@@ -796,8 +803,10 @@
     for (i = 0; i < this.bodies.length; i++) {                              // a blast sets off a neighbouring rocket
       var o = this.bodies[i];
       if (o !== b && o.alive && o.type === 'rocket' && Math.hypot(o.x + o.w / 2 - ex, o.y + o.h / 2 - ey) <= ROCKET_R + 16) o.boom = true;
+      if (o.alive && o.type === 'beachball' && Math.hypot(o.x + o.w / 2 - ex, o.y + o.h / 2 - ey) <= ROCKET_R + 22) this._pop(o);
     }
   };
+  var ROCKET_EXH_L = 22, ROCKET_EXH_W = 12;                                // the exhaust flame: a small (generous) hitbox behind a flying rocket
   Sim.prototype.stepRocket = function (b, dt) {
     var i, k, ox = b.x, oy = b.y, th = b.g.pose ? b.g.pose.th : 0;
     b.t += dt;
@@ -813,6 +822,14 @@
     b.portalCd = Math.max(0, (b.portalCd || 0) - dt);
     this._portalRocket(b);
     var rc = { x: b.x, y: b.y, w: b.w, h: b.h }, dv2 = DIRV[b.di];
+    b.exh = null;
+    if (b.state === 'fly') {                                                // exhaust: burns players, pops soft things, sets off a rocket behind it
+      var exv = b.di % 2 === 0;
+      b.exh = exv ? { x: b.x + b.w / 2 - ROCKET_EXH_W / 2, y: dv2[1] > 0 ? b.y - ROCKET_EXH_L : b.y + b.h, w: ROCKET_EXH_W, h: ROCKET_EXH_L }
+                  : { x: dv2[0] > 0 ? b.x - ROCKET_EXH_L : b.x + b.w, y: b.y + b.h / 2 - ROCKET_EXH_W / 2, w: ROCKET_EXH_L, h: ROCKET_EXH_W };
+      for (i = 0; i < this.players.length; i++) { var ep = this.players[i]; if (ep.alive && !ep.finished && overlap(ep, b.exh)) this.kill(ep, 'flame', b.owner); }
+      for (i = 0; i < this.bodies.length; i++) { var er = this.bodies[i]; if (er !== b && er.alive && er.kin && overlap(er, b.exh)) er.boom = true; }
+    }
     if (b.boom) return this._explode(b);
     // the tip: a thin strip across the nose
     var vert = b.di % 2 === 0, cxr = b.x + b.w / 2, cyr = b.y + b.h / 2;
@@ -820,7 +837,7 @@
     if (b.state === 'fly') {
       for (k = 0; k < this.solids.length; k++) { var so = this.solids[k]; if (!so.oneway && !so.off && overlap(tip, so)) return this._explode(b); }
       for (k = 0; k < this.dyn.length; k++) { var dn = this.dyn[k]; if (!dn.oneway && !dn.off && obbMtv(dn.o, tip)) return this._explode(b); }
-      for (k = 0; k < this.bodies.length; k++) { var ob = this.bodies[k]; if (ob !== b && ob.alive && overlap(tip, ob)) return this._explode(b); }
+      for (k = 0; k < this.bodies.length; k++) { var ob = this.bodies[k]; if (ob !== b && ob.alive && !(BODY_KINDS[ob.type] && BODY_KINDS[ob.type].soft) && overlap(tip, ob)) return this._explode(b); }
     }
     // anything dangerous touching it, anywhere on its body
     for (i = 0; i < this.arrows.length; i++) { var a = this.arrows[i]; if (circleHit(a.hx, a.hy, 4, rc)) { a.dead = true; return this._explode(b); } }
@@ -838,7 +855,7 @@
     if (!b.alive) return;
     if (b.kin) return this.stepRocket(b, dt);
     var K = BODY_KINDS[b.type], i, m, ox = b.x, oy = b.y, all = this.solids;
-    for (i = 0; i < this.bodies.length; i++) if (this.bodies[i] !== b && this.bodies[i].alive) { if (all === this.solids) all = this.solids.slice(); all.push(this.bodies[i]); }
+    for (i = 0; i < this.bodies.length; i++) if (this.bodies[i] !== b && this.bodies[i].alive && !(K.soft && this.bodies[i].kin)) { if (all === this.solids) all = this.solids.slice(); all.push(this.bodies[i]); }
     b.portalCd = Math.max(0, (b.portalCd || 0) - dt); b.padCd = Math.max(0, b.padCd - dt); b.dashCd = Math.max(0, b.dashCd - dt); b.cannonCd = Math.max(0, b.cannonCd - dt);
 
     if (b.cannon) {                                                    // inside a cannon barrel: fired along its current aim
@@ -876,7 +893,7 @@
     var ice = !!(gobj && gobj.kind === 'ice') || (iceZ && b.onGround);
     if (stuck) { b.vx = 0; b.vy = 0; }
     else {
-      if (b.onGround) b.vx = approach(b.vx, 0, (ice ? 120 : K.fric) * dt);
+      if (b.onGround) b.vx = approach(b.vx, 0, (ice ? Math.min(120, K.fric * 0.3) : K.fric) * dt);
       if (b.noGravT <= 0) b.vy = Math.min(K.maxFall, b.vy + K.g * dt);
     }
     var pdx = 0, pdy = 0;
@@ -887,10 +904,15 @@
     }
     if (inGoo) { b.vy = Math.min(b.vy, GOO_SINK * 1.3 * (sup ? 0.5 : 1)); b.vx *= Math.max(0, 1 - 6 * dt); b.onGround = false; if (stuckG && !stuckG.isStatic) b.carrier = stuckG; }
     this._wind(b, dt, K.windK || 1);
-    var sv = Math.hypot(b.vx, b.vy), pvy = b.vy;
+    var sv = Math.hypot(b.vx, b.vy), pvy = b.vy, pvx = b.vx;
     b.onGround = false; b.groundObj = null; b.carrier = null;
     this._mx(b, b.vx * dt + pdx, all);
+    if (K.bounce && Math.abs(pvx) > 70 && Math.abs(b.vx) < 1 && !stuck) b.vx = -pvx * K.bounce;            // bounces off walls
     this._my(b, b.vy * dt + pdy, all);
+    if (K.bounce && !stuck) {
+      if (b.onGround && pvy > 110) { b.vy = -pvy * K.bounce; b.onGround = false; b.groundObj = null; this.bev('ballbounce', b, { v: Math.min(pvy, 420) }); }       // bounces off the floor
+      else if (!b.onGround && pvy < -90 && Math.abs(b.vy) < 1) b.vy = -pvy * K.bounce;                                                        // ... and the ceiling
+    }
     this._dyn(b);
     if (!b.alive) return;
     if (b.onGround && b.groundObj && b.groundObj.crumble && b.groundObj.st === 0) { b.groundObj.st = 1; b.groundObj.tm = CRUMBLE_SHAKE; }
@@ -926,9 +948,56 @@
     if (b.y > H + 80) { b.alive = false; return; }
     b.dx = b.x - ox; b.dy = b.y - oy;
 
+    if (K.soft) { this._ballFx(b, dt); if (!b.alive) return; }
     // fast and heavy: whoever it overlaps dies
     var spd = Math.max(sv, Math.hypot(b.dx, b.dy) / dt);
     if (spd >= K.killV) this._crushPlayers({ x: b.x, y: b.y, w: b.w, h: b.h }, b.owner, spd);
+  };
+  Sim.prototype._pop = function (b) { if (!b.alive) return; b.alive = false; this.bev('pop', b); };
+  // the beach ball: sharp or hot things pop it, rockets carry it, walking into it pushes it and a hard hit knocks you back
+  Sim.prototype._ballFx = function (b, dt) {
+    var i, rc = { x: b.x, y: b.y, w: b.w, h: b.h }, bcx = b.x + b.w / 2;
+    b.ang = (b.ang || 0) + (b.vx / (b.w / 2)) * dt;
+    for (i = 0; i < this.saws.length; i++) { var sw = this.saws[i]; if (circleHit(sw.cx, sw.cy, sw.r - 3, rc)) return this._pop(b); }
+    for (i = 0; i < this.railNow.length; i++) { var rs = this.railNow[i]; if (circleHit(rs.cx, rs.cy, rs.r, rc)) return this._pop(b); }
+    for (i = 0; i < this.spikes.length; i++) if (obbMtv(this.spikes[i].o, rc)) return this._pop(b);
+    for (i = 0; i < this.flameNow.length; i++) { var fn = this.flameNow[i]; if (fn.on && obbMtv(fn.o, rc)) return this._pop(b); }
+    for (i = 0; i < this.bodies.length; i++) { var rx = this.bodies[i]; if (rx.alive && rx.exh && overlap(rc, rx.exh)) return this._pop(b); }
+    for (i = 0; i < this.bodies.length; i++) {
+      var o = this.bodies[i]; if (o === b || !o.alive) continue;
+      if (o.type === 'anvil' && Math.hypot(o.vx, o.vy) >= ANVIL_KILL && overlap(rc, o)) return this._pop(b);
+      if (o.kin && o.state === 'fly' && overlap(rc, o)) {                      // a flying rocket shoves it: the nose pushes it along ahead, a flank just brushes it aside (nothing explodes)
+        var dv = DIRV[o.di], sp = o.sp || ROCKET_V, ocx = o.x + o.w / 2, ocy = o.y + o.h / 2, bcy = b.y + b.h / 2;
+        var along = (bcx - ocx) * dv[0] + (bcy - ocy) * dv[1], half = (dv[0] ? o.w : o.h) / 2;
+        var pov = dv[0] ? Math.min(b.y + b.h, o.y + o.h) - Math.max(b.y, o.y) : Math.min(b.x + b.w, o.x + o.w) - Math.max(b.x, o.x);     // how squarely they overlap
+        if (pov < 10) { /* just a graze: the rocket slips past */ }
+        else if (along > half - 6) {                                                // in front of the nose: sit just ahead of it and travel with it
+          if (dv[0]) b.x = dv[0] > 0 ? o.x + o.w : o.x - b.w; else b.y = dv[1] > 0 ? o.y + o.h : o.y - b.h;
+          if (dv[0]) { if (b.vx * dv[0] < sp) b.vx = dv[0] * sp; } else if (b.vy * dv[1] < sp) b.vy = dv[1] * sp;
+          b.onGround = false; b.groundObj = null;
+        } else {                                                               // alongside: get pushed out sideways
+          var sx = dv[0] ? 0 : (bcx > ocx ? 1 : -1), sy = dv[0] ? (bcy > ocy ? 1 : -1) : 0;
+          if (sx) b.x = sx > 0 ? o.x + o.w : o.x - b.w; else b.y = sy > 0 ? o.y + o.h : o.y - b.h;
+          b.vx += sx * 140; b.vy += sy * 140; b.onGround = false; b.groundObj = null;
+        }
+      }
+    }
+    for (i = 0; i < this.players.length; i++) {
+      var p = this.players[i];
+      if (!p.alive || p.finished || p.cannon) continue;
+      if (!(p.x + p.w >= b.x - 2.5 && p.x <= b.x + b.w + 2.5 && p.y + p.h > b.y + 8 && p.y < b.y + b.h - 6)) continue;
+      var pcx = p.x + p.w / 2, d = bcx > pcx ? 1 : -1, pushing = (p.inAx || 0) * d > 0.3, closing = (p.vx - b.vx) * d;
+      var toward = -d * b.vx;                                                 // how fast the ball is travelling at the player
+      if (toward > 120 && closing > (pushing ? BALL_KB_PUSHING : BALL_KB) && this.t - (p.ballT || -9) > 0.45) {
+        p.ballT = this.t;                                                     // hit hard and not shoving it away: knocked back
+        p.vx = -d * Math.min(460, 180 + (closing - BALL_KB) * 0.8); p.vy = Math.min(p.vy, -PUSH_POP); p.onGround = false; p.groundObj = null; p.climbing = false; p.jumping = false;
+        p.lockT = Math.max(p.lockT || 0, PUSH_STUN); p.pushedT = PUSH_STUN; p.face = d;
+        b.vx = -b.vx * 0.35;
+        this.ev('push', p, { to: p.id, dir: -d, tx: pcx, ty: p.y + p.h / 2 });
+      } else if (pushing && closing > -40) {                                  // walking into it rolls it away
+        b.vx = approach(b.vx, d * BALL_PUSH_V, 1500 * dt);
+      }
+    }
   };
   // anything heavy and fast kills players it overlaps (a small inset so standing on it is safe)
   Sim.prototype._crushPlayers = function (rc, owner, spd) {
@@ -1046,7 +1115,7 @@
         var so = this.solids[k];
         if (!so.oneway && !so.off && circleHit(a.hx, a.hy, 3, so)) dead = true;
       }
-      for (k = 0; k < this.bodies.length && !dead; k++) if (this.bodies[k].alive && circleHit(a.hx, a.hy, 3, this.bodies[k])) { dead = true; if (this.bodies[k].type === 'rocket') this.bodies[k].boom = true; }
+      for (k = 0; k < this.bodies.length && !dead; k++) if (this.bodies[k].alive && circleHit(a.hx, a.hy, 3, this.bodies[k])) { dead = true; if (this.bodies[k].type === 'rocket') this.bodies[k].boom = true; else if (this.bodies[k].type === 'beachball') this._pop(this.bodies[k]); }
       for (k = 0; k < this.dyn.length && !dead; k++) if (!this.dyn[k].oneway && !this.dyn[k].off && circleObb(a.hx, a.hy, 3, this.dyn[k].o)) dead = true;
       if (a.x < -80 || a.x > W + 80 || a.y < -80 || a.y > H + 80) dead = true;
       if (dead) this.arrows.splice(i, 1);
@@ -1401,13 +1470,18 @@
       q.lockT = Math.max(q.lockT, PUSH_STUN); q.pushedT = PUSH_STUN; q.face = -f;
       this.ev('push', p, { to: q.id, dir: f, tx: q.x + q.w / 2, ty: q.y + q.h / 2 }); hit = true;
     }
+    for (var bi = 0; bi < this.bodies.length; bi++) {                              // a shove punts a beach ball
+      var bl = this.bodies[bi]; if (!bl.alive || bl.type !== 'beachball' || !overlap(rc, bl)) continue;
+      bl.vx = f * PUSH_V * 1.15; bl.vy = Math.min(bl.vy, -220); bl.onGround = false; bl.groundObj = null; hit = true;
+      this.bev('ballbounce', bl, { v: 300 });
+    }
     if (!hit) this.ev('whiff', p, { dir: f });
     p.vx = f * 130; p.lockT = Math.max(p.lockT, 0.1);                           // a little lunge: shoving commits you
   };
 
   Sim.prototype.stepPlayer = function (p, inp, dt) {
     var all = this.all, i, m;
-    var ax = inp.ax || 0, jump = !!inp.jump;
+    var ax = inp.ax || 0, jump = !!inp.jump; p.inAx = ax;
     if (!this.ladders) this.ladders = [];
     if (jump && !p.prevJump) p.jumpBuf = 0.12;
     p.prevJump = jump;

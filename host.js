@@ -395,6 +395,8 @@
         if (e.type === 'thud') { burst(e.x, e.y + 14, '#b9c0d4', 10); shake = Math.max(shake, e.v > 500 ? 6 : 3); }
         else if (e.type === 'crushed' || e.type === 'swallowed') burst(e.x, e.y, '#8d97ad', 14);
         else if (e.type === 'bounce') burst(e.x, e.y + 12, '#3ddc84', 8);
+        else if (e.type === 'ballbounce') burst(e.x, e.y + 20, '#e8ecff', 4);
+        else if (e.type === 'pop') { burst(e.x, e.y, '#ff5a5a', 10); burst(e.x, e.y, '#ffd23c', 8); burst(e.x, e.y, '#4aa8ff', 8); shake = Math.max(shake, 2); }
         else if (e.type === 'dash') burst(e.x, e.y, '#7fe3ff', 8);
         else if (e.type === 'cannon') { burst(e.x, e.y, '#ffe27a', 12); shake = Math.max(shake, 4); }
         else if (e.type === 'boom') { burst(e.x, e.y, '#ffd24a', 28); burst(e.x, e.y, '#ff6a3c', 22); burst(e.x, e.y, '#6b6f80', 14); shake = Math.max(shake, 14); }

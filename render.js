@@ -608,6 +608,21 @@
         ctx.restore();
         dotX = x + 4; dotY = y + 4;
         break;
+      case 'beachball':                                                   // drawn where the sim has it (and spinning); in placement it sits in the middle of its 2x2
+        var bbd = o.sim && o.sim.bodyOf ? o.sim.bodyOf[pc.id] : null;
+        if (bbd && !bbd.alive) break;
+        var bcx2 = bbd ? bbd.x + bbd.w / 2 : x + 32, bcy2 = bbd ? bbd.y + bbd.h / 2 : y + 32, bra = bbd ? bbd.w / 2 : 22, bang = bbd ? (bbd.ang || 0) : 0;
+        ctx.save(); ctx.translate(bcx2, bcy2); ctx.rotate(bang);
+        var bcol = ['#ff5a5a', '#ffffff', '#ffd23c', '#ffffff', '#4aa8ff', '#ffffff'];
+        for (i = 0; i < 6; i++) { ctx.fillStyle = bcol[i]; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, bra, i * Math.PI / 3, (i + 1) * Math.PI / 3); ctx.closePath(); ctx.fill(); }
+        ctx.strokeStyle = 'rgba(40,40,70,.55)'; ctx.lineWidth = 1.5;
+        for (i = 0; i < 6; i++) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(i * Math.PI / 3) * bra, Math.sin(i * Math.PI / 3) * bra); ctx.stroke(); }
+        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, 0, 4, 0, 7); ctx.fill(); ctx.stroke();
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(40,40,70,.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bcx2, bcy2, bra, 0, 7); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.beginPath(); ctx.ellipse(bcx2 - bra * 0.38, bcy2 - bra * 0.42, bra * 0.22, bra * 0.12, -0.7, 0, 7); ctx.fill();   // shine (doesn't spin)
+        dotX = x + 4; dotY = y + 4;
+        break;
       case 'goo':                                                         // a 2x2 lump drawn exactly like slime coat (cells melt into one blob)
         var gInfo = o.layout && o.layout.gooInfo ? o.layout.gooInfo[pc.id] : null;
         var gCells = gInfo || [{ c: pc.gx, r: pc.gy }, { c: pc.gx + 1, r: pc.gy }, { c: pc.gx, r: pc.gy + 1 }, { c: pc.gx + 1, r: pc.gy + 1 }];
